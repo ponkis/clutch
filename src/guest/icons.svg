@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <symbol id="logo" viewBox="0 0 40 40">
+      <rect width="40" height="40" rx="11" fill="#2559ed"/>
+      <g fill="none" stroke-width="4" stroke-linecap="round">
+        <path d="M13 15L11 16A8 8 0 0 0 19 30L21 29M19 11L21 10A8 8 0 0 1 29 24L27 25" stroke="white"/>
+        <path d="M14.8 23L25.2 17" stroke="#afe8ff"/>
+      </g>
+    </symbol>
+    <symbol id="peers" viewBox="0 0 24 24">
+      <g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 8h17l-4-4M21 16H4l4 4"/>
+      </g>
+    </symbol>
+    <symbol id="clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 6.8V12l3.7 2.2"/>
+      </g>
+    </symbol>
+    <symbol id="next" viewBox="0 0 24 24">
+      <path d="M9 5.5L15.5 12L9 18.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="download" viewBox="0 0 24 24">
+      <path d="M12 3v12m-5-5 5 5 5-5M4.5 16v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <linearGradient id="folder-front" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#6dafff"/>
+      <stop offset="1" stop-color="#2559ed"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2=".34" y2="1">
+      <stop stop-color="white" stop-opacity=".25"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <symbol id="folder" viewBox="0 0 64 64">
+      <path fill="#2248c4" d="M3 15Q3 8 10 8H22Q25 8 27 10L32 15H54Q61 15 61 22V48Q61 55 54 55H10Q3 55 3 48Z"/>
+      <rect fill="#bfdfff" x="7" y="18" width="50" height="32" rx="4" transform="rotate(-5 32 34)"/>
+      <rect fill="#f6faff" x="7" y="21" width="50" height="30" rx="4"/>
+      <path fill="url(#folder-front)" d="M2 31Q2 26 8 26H56Q62 26 62 32L60 50Q59 57 53 57H11Q5 57 4 50Z"/>
+      <path d="M8 26.7H56" stroke="white" stroke-opacity=".4" stroke-width="1.4"/>
+    </symbol>
+    <path id="sheet" d="M17 3H38L55 20V54Q55 61 48 61H17Q10 61 10 54V10Q10 3 17 3Z"/>
+    <g id="paper">
+      <use href="#sheet" fill="currentColor"/>
+      <use href="#sheet" fill="url(#shine)"/>
+      <path d="M38 3V14Q38 20 44 20H55Z" fill="white" fill-opacity=".55"/>
+    </g>
+    <symbol id="file" viewBox="0 0 64 64">
+      <use href="#paper" color="#70819a"/>
+      <path d="M23 34H42M23 42H35" stroke="white" stroke-width="4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="text" viewBox="0 0 64 64">
+      <use href="#paper" color="#245ade"/>
+      <path d="M22 29H43M22 37H43M22 45H34" stroke="white" stroke-width="4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="pdf" viewBox="0 0 64 64">
+      <use href="#paper" color="#df3b47"/>
+      <path d="M18 44V31H22A3.5 3.5 0 0 1 22 38H18M30 31H32Q37 31 37 37.5T32 44H30ZM42 44V31H48M42 37H47" stroke="white" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+    <symbol id="image" viewBox="0 0 64 64">
+      <use href="#paper" color="#008a87"/>
+      <circle cx="26" cy="29" r="4" fill="white"/>
+      <path d="M17 47L27 36L32 41L40 30L49 47Z" fill="white"/>
+    </symbol>
+    <symbol id="video" viewBox="0 0 64 64">
+      <use href="#paper" color="#8e45cf"/>
+      <path d="M26 25V46L44 35.5Z" stroke="white" fill="white" stroke-width="3" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="audio" viewBox="0 0 64 64">
+      <use href="#paper" color="#cc3686"/>
+      <path d="M18 35V40M25 30V45M32 25V50M39 32V43M46 35V40" stroke="white" stroke-width="4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="archive" viewBox="0 0 64 64">
+      <use href="#paper" color="#d38714"/>
+      <path d="M29 4V31M35 9V31" stroke="white" stroke-width="6" stroke-dasharray="5 5"/>
+      <rect x="25" y="33" width="14" height="13" rx="3" stroke="white" stroke-width="4" fill="none"/>
+    </symbol>
+    <symbol id="unavailable" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="29" fill="#e4ebff"/>
+      <g stroke="#2559ed" stroke-width="4" stroke-linecap="round" fill="none">
+        <path d="M18 27L15 30A13 13 0 0 0 34 49L37 46M27 18L30 15A13 13 0 0 1 49 34L46 37"/>
+        <path d="M17 18L46 47"/>
+      </g>
+    </symbol>
+  </defs>
+</svg>
