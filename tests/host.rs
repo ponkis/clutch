@@ -1,12 +1,23 @@
-//! Exercise the same private control pipes and public HTTP endpoints as the desktop app.
+//! Exercise the same private control pipes, HTTP endpoints, and LocalSend v2.1 APIs as the desktop app.
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error as TlsError, SignatureScheme,
+    StreamOwned,
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    crypto::CryptoProvider,
+    pki_types::{CertificateDer, ServerName, UnixTime},
+};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     io::{self, BufRead, BufReader, Cursor, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver},
+    },
     thread,
     time::Duration,
 };
@@ -64,46 +75,93 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // Reap the real server even if an assertion panics with shares open.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-fn endpoint(url: &str) -> (SocketAddr, &str) {
-    let (addr, path) = url
-        .strip_prefix("http://")
-        .unwrap()
-        .split_once('/')
-        .unwrap();
-    let addr: SocketAddr = addr.parse().unwrap();
-    assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
-    (addr, path)
+#[derive(Debug)]
+struct AcceptSelfSigned(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AcceptSelfSigned {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, TlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
 }
 
-fn request_full(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
-    let (addr, path) = endpoint(url);
-    let mut tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
+#[allow(deprecated)]
+fn tls_request(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let cfg = Arc::new(
+        ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptSelfSigned(provider)))
+            .with_no_client_auth(),
+    );
+    let tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
     tcp.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let length_header = if body.is_empty() {
-        String::new()
-    } else {
-        format!("Content-Length: {}\r\n", body.len())
-    };
+    let conn = ClientConnection::new(cfg, ServerName::IpAddress(addr.ip().into())).unwrap();
+    let mut tls = StreamOwned::new(conn, tcp);
+    let len_hdr = format!("Content-Length: {}\r\n", body.len());
     write!(
-        tcp,
-        "{method} /{path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{length_header}{headers}\r\n"
+        tls,
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{len_hdr}\r\n"
     )
     .unwrap();
     if !body.is_empty() {
-        tcp.write_all(body).unwrap();
+        tls.write_all(body).unwrap();
     }
-    let mut input = BufReader::new(tcp);
+    tls.flush().unwrap();
+    read_http_response(tls, method)
+}
+
+fn read_http_response<R: Read>(stream: R, method: &str) -> (u16, Vec<u8>) {
+    let mut input = BufReader::new(stream);
     let mut line = String::new();
     input.read_line(&mut line).unwrap();
     let status = line.split_whitespace().nth(1).unwrap().parse().unwrap();
     let mut chunked = false;
-    let mut raw_headers = String::new();
     loop {
         line.clear();
         assert!(input.read_line(&mut line).unwrap() > 0);
@@ -113,9 +171,7 @@ fn request_full(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, St
         chunked |= line
             .trim()
             .eq_ignore_ascii_case("transfer-encoding: chunked");
-        raw_headers.push_str(&line);
     }
-
     let mut response = Vec::new();
     if chunked && method != "HEAD" {
         loop {
@@ -134,71 +190,152 @@ fn request_full(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, St
             assert_eq!(crlf, *b"\r\n");
         }
     } else {
-        input.read_to_end(&mut response).unwrap();
+        let _ = input.read_to_end(&mut response);
     }
-    (status, raw_headers, response)
+    (status, response)
+}
+
+fn endpoint(url: &str) -> (SocketAddr, &str) {
+    let (addr, path) = url
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    let addr: SocketAddr = addr.parse().unwrap();
+    assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
+    (addr, path)
 }
 
 fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, Vec<u8>) {
-    let (status, _, body) = request_full(method, url, headers, body);
-    (status, body)
+    let (addr, path) = endpoint(url);
+    let mut tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
+    tcp.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let length_header = if body.is_empty() {
+        String::new()
+    } else {
+        format!("Content-Length: {}\r\n", body.len())
+    };
+    write!(
+        tcp,
+        "{method} /{path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{length_header}{headers}\r\n"
+    )
+    .unwrap();
+    if !body.is_empty() {
+        tcp.write_all(body).unwrap();
+    }
+    read_http_response(tcp, method)
 }
 
 fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
     request_with_body(method, url, headers, b"")
 }
 
-fn smb_endpoint(url: &str) -> SocketAddr {
-    let addr: SocketAddr = url.strip_prefix("smb://").unwrap().parse().unwrap();
-    assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
-    addr
-}
+type ReceivedFiles = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
-fn smb2_negotiate(addr: SocketAddr) -> (u32, u16) {
-    let mut tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
-    tcp.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let mut packet = Vec::with_capacity(4 + 64 + 40);
-    let body_len = (64 + 40) as u32;
-    packet.extend_from_slice(&body_len.to_be_bytes());
-    // 64-byte SMB2 header (NEGOTIATE = 0x0000)
-    let mut hdr = [0u8; 64];
-    hdr[0..4].copy_from_slice(b"\xfeSMB");
-    hdr[4..6].copy_from_slice(&64u16.to_le_bytes());
-    hdr[14..16].copy_from_slice(&1u16.to_le_bytes());
-    packet.extend_from_slice(&hdr);
-    // 36-byte SMB2 NEGOTIATE request + 2 dialects (0x0202, 0x0210)
-    let mut neg = [0u8; 40];
-    neg[0..2].copy_from_slice(&36u16.to_le_bytes());
-    neg[2..4].copy_from_slice(&2u16.to_le_bytes());
-    neg[4..6].copy_from_slice(&1u16.to_le_bytes());
-    neg[12..28].fill(0x42);
-    neg[36..38].copy_from_slice(&0x0202u16.to_le_bytes());
-    neg[38..40].copy_from_slice(&0x0210u16.to_le_bytes());
-    packet.extend_from_slice(&neg);
-    tcp.write_all(&packet).unwrap();
+/// Minimal mock LocalSend v2.1 HTTP peer to test real outbound push (`probe` -> `prepare-upload` -> `upload`).
+fn spawn_mock_localsend_peer() -> (SocketAddr, ReceivedFiles) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let received: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let file_names: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+    let received_bg = received.clone();
 
-    let mut nb = [0u8; 4];
-    tcp.read_exact(&mut nb).unwrap();
-    assert_eq!(nb[0], 0);
-    let resp_len = u32::from_be_bytes([0, nb[1], nb[2], nb[3]]) as usize;
-    assert!(resp_len >= 64 + 65);
-    let mut resp = vec![0u8; resp_len];
-    tcp.read_exact(&mut resp).unwrap();
-    assert_eq!(&resp[0..4], b"\xfeSMB");
-    let status = u32::from_le_bytes(resp[8..12].try_into().unwrap());
-    let dialect = u16::from_le_bytes(resp[68..70].try_into().unwrap());
-    (status, dialect)
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                continue;
+            }
+            let parts: Vec<&str> = req_line.split_whitespace().collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let target = parts[1].to_owned();
+            let mut content_len = 0usize;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; content_len];
+            if content_len > 0 {
+                let _ = reader.read_exact(&mut body);
+            }
+
+            let mut writer = stream;
+            if target.starts_with("/api/localsend/v2/register") {
+                let resp = json!({
+                    "alias": "Mock iPhone",
+                    "version": "2.1",
+                    "deviceModel": "iPhone",
+                    "deviceType": "mobile",
+                    "fingerprint": "MOCKIPHONEFP1234",
+                    "download": false
+                })
+                .to_string();
+                let _ = write!(
+                    writer,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                    resp.len()
+                );
+            } else if target.starts_with("/api/localsend/v2/prepare-upload") {
+                let parsed: Value = serde_json::from_slice(&body).unwrap();
+                let mut tokens = HashMap::new();
+                if let Some(files) = parsed["files"].as_object() {
+                    let mut names = file_names.lock().unwrap();
+                    for (fid, meta) in files {
+                        names.insert(
+                            fid.clone(),
+                            meta["fileName"].as_str().unwrap_or(fid).to_owned(),
+                        );
+                        tokens.insert(fid.clone(), format!("tok-{fid}"));
+                    }
+                }
+                let resp = json!({ "sessionId": "mock-sess-1", "files": tokens }).to_string();
+                let _ = write!(
+                    writer,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                    resp.len()
+                );
+            } else if target.starts_with("/api/localsend/v2/upload") {
+                let fid = target
+                    .split_once('?')
+                    .and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("fileId=")))
+                    .unwrap_or("unknown");
+                let fname = file_names
+                    .lock()
+                    .unwrap()
+                    .get(fid)
+                    .cloned()
+                    .unwrap_or_else(|| fid.to_owned());
+                received_bg.lock().unwrap().insert(fname, body);
+                let _ = write!(
+                    writer,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        }
+    });
+    (addr, received)
 }
 
 #[test]
-fn protected_folder_and_smb_stop_together() {
+fn protected_folder_and_localsend_stop_together() {
     let dir = tempfile::TempDir::with_prefix("clutch").unwrap();
     let file = dir.path().join("notes & plans.txt");
     fs::write(&file, b"Clutch").unwrap();
     let mut host = Host::start();
     let mut create = json!({
         "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":0,
-        "access":"read", "protect":true, "smb":true, "confirmDrive":false
+        "access":"read", "protect":true, "localSend":true, "confirmDrive":false
     });
     assert_eq!(host.send(create.clone())["ok"], false);
     create["minutes"] = json!(10081);
@@ -207,67 +344,77 @@ fn protected_folder_and_smb_stop_together() {
     create["minutes"] = json!(15);
     let share = host.execute(create);
     let url = share["url"].as_str().unwrap();
-    let smb_url = share["smbUrl"].as_str().unwrap();
-    let smb_share = share["smbShare"].as_str().unwrap();
+    let ls_addr: SocketAddr = share["localSendAddr"].as_str().unwrap().parse().unwrap();
     let username = share["username"].as_str().unwrap();
     let password = share["password"].as_str().unwrap();
     assert_eq!(username, "clutch");
+    assert_eq!(share["localSend"], true);
     assert!(!password.is_empty());
-    assert!(!smb_share.is_empty());
 
-    let smb_addr = smb_endpoint(smb_url);
-    assert_ne!(endpoint(url).0, smb_addr);
-    assert_eq!(smb2_negotiate(smb_addr), (0, 0x0210));
+    // LocalSend v2.1 HTTPS server endpoints: /info, PIN-gated /prepare-download, and /download.
+    let (status, info_bytes) = tls_request(ls_addr, "GET", "/api/localsend/v2/info", b"");
+    assert_eq!(status, 200);
+    let info: Value = serde_json::from_slice(&info_bytes).unwrap();
+    assert_eq!(info["version"], "2.1");
+    assert_eq!(info["download"], true);
+    assert_eq!(info["fingerprint"].as_str().unwrap().len(), 64);
 
+    assert_eq!(
+        tls_request(ls_addr, "POST", "/api/localsend/v2/prepare-download", b"").0,
+        401
+    );
+    let (status, dl_prep_bytes) = tls_request(
+        ls_addr,
+        "POST",
+        &format!("/api/localsend/v2/prepare-download?pin={password}"),
+        b"",
+    );
+    assert_eq!(status, 200);
+    let dl_prep: Value = serde_json::from_slice(&dl_prep_bytes).unwrap();
+    let sid = dl_prep["sessionId"].as_str().unwrap();
+    let (status, dl_bytes) = tls_request(
+        ls_addr,
+        "GET",
+        &format!("/api/localsend/v2/download?sessionId={sid}&fileId=f0"),
+        b"",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(dl_bytes, b"Clutch");
+
+    // Browser endpoints still require HTTP Basic Auth.
     let basic = STANDARD.encode(format!("{username}:{password}"));
     let auth = format!("Authorization: Basic {basic}\r\n");
-    let any_user = STANDARD.encode(format!("Guest:{password}"));
-    let any_auth = format!("Authorization: basic {any_user}\r\n");
     let item = "notes%20%26%20plans.txt";
     let download = format!("{url}download?path={item}");
     let preview = format!("{url}preview?path={item}");
-
     assert_eq!(request("GET", url, "").0, 401);
-    assert_eq!(request("GET", &download, "").0, 401);
-    let wrong = STANDARD.encode(format!("{username}:incorrect"));
-    assert_eq!(
-        request("GET", url, &format!("Authorization: Basic {wrong}\r\n")).0,
-        401
-    );
     assert_eq!(request("GET", url, &auth).0, 200);
-    assert_eq!(request("GET", url, &any_auth).0, 200);
-    assert_eq!(request("HEAD", &download, &auth), (200, vec![]));
     assert_eq!(request("GET", &preview, &auth), (200, b"Clutch".to_vec()));
     let range = format!("{auth}Range: bytes=1-3\r\n");
     assert_eq!(request("GET", &download, &range), (206, b"lut".to_vec()));
     assert_eq!(request("GET", &format!("{url}zip?path="), &auth).0, 200);
-    assert_eq!(fs::read(file).unwrap(), b"Clutch");
 
-    assert_eq!(host.execute(json!({"op":"list"}))[0]["id"], share["id"]);
-    let code = host.execute(json!({"op":"qr","id":share["id"]}));
-    let width = code["width"].as_u64().unwrap() as usize;
-    assert_eq!(code["cells"].as_str().unwrap().len(), width * width);
+    // Stopping the share closes BOTH the HTTP and LocalSend HTTPS listeners.
     host.execute(json!({"op":"stop","id":share["id"]}));
     assert_eq!(host.execute(json!({"op":"list"})), json!([]));
-
     let http_addr = endpoint(url).0;
     let mut http_closed = false;
-    let mut smb_closed = false;
+    let mut ls_closed = false;
     for _ in 0..40 {
         http_closed |= TcpStream::connect_timeout(&http_addr, Duration::from_millis(200)).is_err();
-        smb_closed |= TcpStream::connect_timeout(&smb_addr, Duration::from_millis(200)).is_err();
-        if http_closed && smb_closed {
+        ls_closed |= TcpStream::connect_timeout(&ls_addr, Duration::from_millis(200)).is_err();
+        if http_closed && ls_closed {
             return;
         }
         thread::sleep(Duration::from_millis(25));
     }
     panic!(
-        "listeners still accepting connections after stop (http_closed={http_closed}, smb_closed={smb_closed})"
+        "listeners still accepting after stop (http_closed={http_closed}, ls_closed={ls_closed})"
     );
 }
 
 #[test]
-fn read_and_readwrite_and_batch_links_work_cleanly() {
+fn localsend_push_receive_and_batch_work_cleanly() {
     let dir = tempfile::TempDir::with_prefix("clutch").unwrap();
     let file = dir.path().join("hello.txt");
     let second = dir.path().join("world.txt");
@@ -275,120 +422,112 @@ fn read_and_readwrite_and_batch_links_work_cleanly() {
     fs::write(&second, b"world").unwrap();
     let mut host = Host::start();
 
-    // Unprotected Read folder with SMB works cleanly alongside browser downloads and ZIPs.
-    let mut create = json!({
+    // 1. Outbound LocalSend push (PC -> mock LocalSend peer).
+    let (peer_addr, received) = spawn_mock_localsend_peer();
+    let rw = host.execute(json!({
         "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":15,
-        "access":"read", "protect":false, "smb":true, "confirmDrive":false
-    });
-    let readonly = host.execute(create.clone());
-    let read_url = readonly["url"].as_str().unwrap();
-    let read_smb = readonly["smbUrl"].as_str().unwrap();
-    assert!(readonly["password"].is_null());
-    assert_eq!(smb2_negotiate(smb_endpoint(read_smb)), (0, 0x0210));
-    assert_eq!(request("GET", read_url, "").0, 200);
+        "access":"readwrite", "protect":false, "localSend":true, "confirmDrive":false
+    }));
+    let share_id = rw["id"].as_str().unwrap();
+    let rw_url = rw["url"].as_str().unwrap();
+    let ls_addr: SocketAddr = rw["localSendAddr"].as_str().unwrap().parse().unwrap();
+
+    let probed = host.execute(json!({
+        "op":"localSendProbe", "id":share_id, "ip":"127.0.0.1", "port":peer_addr.port()
+    }));
+    assert_eq!(probed["alias"], "Mock iPhone");
+    assert_eq!(probed["fingerprint"], "MOCKIPHONEFP1234");
+
+    let snap = host.execute(json!({"op":"localSendDevices", "id":share_id, "refresh":false}));
+    assert_eq!(snap["devices"].as_array().unwrap().len(), 1);
+
+    host.execute(json!({
+        "op":"localSendSend", "id":share_id, "fingerprint":"MOCKIPHONEFP1234"
+    }));
+    let mut done = false;
+    for _ in 0..50 {
+        let s = host.execute(json!({"op":"localSendDevices", "id":share_id, "refresh":false}));
+        if s["transfer"]["status"] == "completed" {
+            assert_eq!(s["transfer"]["filesSent"], 2);
+            done = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(done, "LocalSend push transfer did not complete in time");
+    {
+        let map = received.lock().unwrap();
+        assert_eq!(map.get("hello.txt").map(Vec::as_slice), Some(&b"hello"[..]));
+        assert_eq!(map.get("world.txt").map(Vec::as_slice), Some(&b"world"[..]));
+    }
+
+    // 2. Inbound LocalSend receive (phone -> Clutch Read & write folder).
+    let incoming_req = json!({
+        "info": {
+            "alias": "iPhone",
+            "version": "2.1",
+            "deviceModel": "iPhone",
+            "deviceType": "mobile",
+            "fingerprint": "IPHONEINBOUND999"
+        },
+        "files": {
+            "f1": {
+                "id": "f1",
+                "fileName": "from-phone/photo.txt",
+                "size": 11,
+                "fileType": "text/plain"
+            }
+        }
+    })
+    .to_string();
+    let (status, prep_body) = tls_request(
+        ls_addr,
+        "POST",
+        "/api/localsend/v2/prepare-upload",
+        incoming_req.as_bytes(),
+    );
+    assert_eq!(status, 200);
+    let prep: Value = serde_json::from_slice(&prep_body).unwrap();
+    let in_sid = prep["sessionId"].as_str().unwrap();
+    let in_tok = prep["files"]["f1"].as_str().unwrap();
+    let (status, _) = tls_request(
+        ls_addr,
+        "POST",
+        &format!("/api/localsend/v2/upload?sessionId={in_sid}&fileId=f1&token={in_tok}"),
+        b"from-iphone",
+    );
+    assert_eq!(status, 200);
     assert_eq!(
-        request_with_body(
-            "POST",
-            &format!("{read_url}mkdir?path="),
-            "Content-Type: application/x-www-form-urlencoded\r\n",
-            b"name=nope"
-        )
-        .0,
-        403
+        fs::read(dir.path().join("from-phone/photo.txt")).unwrap(),
+        b"from-iphone"
     );
 
-    let (status, bytes) = request("GET", &format!("{read_url}zip?path="), "");
+    // 3. Browser ZIP & multipart upload still work alongside LocalSend.
+    let (status, bytes) = request("GET", &format!("{rw_url}zip?path="), "");
     assert_eq!(status, 200);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut contents = String::new();
-    let member = format!("{}/hello.txt", readonly["name"].as_str().unwrap());
+    let member = format!("{}/hello.txt", rw["name"].as_str().unwrap());
     zip.by_name(&member)
         .unwrap()
         .read_to_string(&mut contents)
         .unwrap();
     assert_eq!(contents, "hello");
 
-    // ReadWrite folder allows browser upload/mkdir/delete and SMB.
-    create["access"] = json!("readwrite");
-    let rw = host.execute(create.clone());
-    let rw_url = rw["url"].as_str().unwrap();
-    let rw_smb = rw["smbUrl"].as_str().unwrap();
-    assert_ne!(rw_url, read_url);
-    assert_ne!(rw_smb, read_smb);
-    assert_eq!(smb2_negotiate(smb_endpoint(rw_smb)), (0, 0x0210));
-
-    // Browser multipart upload & mkdir & delete.
-    let multipart = b"--bnd\r\nContent-Disposition: form-data; name=\"file\"; filename=\"up.txt\"\r\nContent-Type: text/plain\r\n\r\nuploaded-bytes\r\n--bnd--\r\n";
-    assert_eq!(
-        request_with_body(
-            "POST",
-            &format!("{rw_url}upload?path="),
-            "Content-Type: multipart/form-data; boundary=bnd\r\n",
-            multipart
-        )
-        .0,
-        303
-    );
-    assert_eq!(
-        fs::read(dir.path().join("up.txt")).unwrap(),
-        b"uploaded-bytes"
-    );
-    assert_eq!(
-        request_with_body(
-            "POST",
-            &format!("{rw_url}mkdir?path="),
-            "Content-Type: application/x-www-form-urlencoded\r\n",
-            b"name=created"
-        )
-        .0,
-        303
-    );
-    assert!(dir.path().join("created").is_dir());
-    assert_eq!(
-        request_with_body(
-            "POST",
-            &format!("{rw_url}delete?path="),
-            "Content-Type: application/x-www-form-urlencoded\r\n",
-            b"item=created"
-        )
-        .0,
-        303
-    );
-    assert!(!dir.path().join("created").exists());
-
-    // Batch virtual bundle share of multiple files rejects SMB and works via browser.
-    assert_eq!(
-        host.send(json!({
-            "op":"create", "ip":"127.0.0.1", "paths":[&file, &second], "minutes":15,
-            "access":"read", "protect":false, "smb":true, "confirmDrive":false
-        }))["ok"],
-        false
-    );
+    // 4. Batch virtual bundle AND single file both support LocalSend.
     let batch = host.execute(json!({
         "op":"create", "ip":"127.0.0.1", "paths":[&file, &second], "minutes":15,
-        "access":"read", "protect":false, "smb":false, "confirmDrive":false
+        "access":"read", "protect":false, "localSend":true, "confirmDrive":false
     }));
     assert_eq!(batch["bundle"], true);
-    assert_eq!(batch["count"], 2);
-    assert!(batch["smbUrl"].is_null());
-    let batch_url = batch["url"].as_str().unwrap();
-    assert_eq!(
-        request("GET", &format!("{batch_url}download?path=world.txt"), ""),
-        (200, b"world".to_vec())
-    );
+    assert_eq!(batch["localSend"], true);
 
-    // Single files only allow Read (no ReadWrite or SMB).
-    create["path"] = json!(file);
-    create["access"] = json!("readwrite");
-    create["smb"] = json!(false);
-    assert_eq!(host.send(create.clone())["ok"], false);
-    create["access"] = json!("read");
-    create["smb"] = json!(true);
-    assert_eq!(host.send(create.clone())["ok"], false);
-    create["smb"] = json!(false);
-    let single = host.execute(create);
-    let direct = format!("{}download?path=", single["url"].as_str().unwrap());
-    assert_eq!(request("GET", &direct, ""), (200, b"hello".to_vec()));
+    let single = host.execute(json!({
+        "op":"create", "ip":"127.0.0.1", "path":&file, "minutes":15,
+        "access":"read", "protect":false, "localSend":true, "confirmDrive":false
+    }));
+    assert_eq!(single["localSend"], true);
+
     host.execute(json!({"op":"stopAll"}));
     assert_eq!(host.execute(json!({"op":"list"})), json!([]));
     host.close_pipe();

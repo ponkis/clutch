@@ -8,7 +8,7 @@ Clutch shares a file, folder or local drive directly from a Windows PC to a brow
 2. Drop one or more files or folders onto the dashboard, press **Ctrl+V** to paste files, screenshots, or text, use **Files**, **Folder** or **Drive**, or paste a local path with the clipboard button.
 3. Choose the connection, expiration and permissions. Select **Create link**. For a test on the sender alone, select **This PC only**.
 4. Send the link or show the QR code. With password protection enabled, share the temporary password separately (any username works; `clutch` is displayed by default).
-5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code, link, password, or SMB address. **Stop sharing** revokes that link and interrupts ongoing transfers. Exiting closes all links.
+5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code, link, password, or LocalSend devices. **Stop sharing** revokes that link and interrupts ongoing transfers. Exiting closes all links.
 
 ### Right-click sharing
 
@@ -21,11 +21,11 @@ Preferences live in `%LOCALAPPDATA%\Clutch\settings.json`. Active links and pass
 | Option | What the recipient can do |
 | --- | --- |
 | Read | Browse folders or multi-item batches, preview supported attachments inline, download individual files (with resumable byte ranges), and download folders/batches as streamed ZIPs |
-| Read & write | Everything in Read, plus uploading files, creating folders, and deleting/renaming items via the browser or SMB (single folders and drives) |
-| Temporary password | Require the generated credentials via HTTP Basic Auth for browser links and NTLMv2 (`clutch` or `guest` + password) for SMB shares |
-| SMB network share | Mount a shared folder or drive natively at `smb://<ip>:<port>` from iPhone/iPad Files, macOS Finder, Android SMB file managers, or Linux — no Administrator/UAC elevation or port-445 conflicts |
+| Read & write | Everything in Read, plus uploading files, creating folders, deleting items via the browser, and receiving files pushed from LocalSend into the shared folder (single folders and drives) |
+| Temporary password | Require the generated credentials via HTTP Basic Auth for browser links and as the LocalSend PIN for inbound/download sessions |
+| LocalSend | Discover nearby iPhone, Android, macOS, Windows, and Linux devices running LocalSend via UDP multicast (`224.0.0.167:53317`) or direct IP, and push files over TLS-encrypted LocalSend v2.1 |
 
-Files always use Read access. SMB network sharing is opt-in for single folders and drives. Clutch embeds a userspace SMB2/3 server (with Apple `AAPL` extensions, `srvsvc` share listing, Guest access when no password is set, and NTLMv2 Registered User access when protected) on an ephemeral TCP port. Clutch creates no Windows local accounts, system SMB shares, or firewall rules.
+Files, multi-item batches, and folders all support LocalSend (entire drives use the browser link). Clutch embeds a native TLS-encrypted LocalSend v2.1 server, UDP multicast discovery pinned to the selected adapter, and an outbound push client — requiring no Windows accounts, system SMB shares, or Admin elevation.
 
 ## Network and privacy
 
@@ -55,6 +55,6 @@ For host development, run `cargo test --locked` and `cargo clippy --locked --all
 * `desktop/` contains C# and XAML, single-instance activation, Explorer registration, preferences and the private process client. All sender controls are native. The Windows App SDK supplies some transitive WebView2 assemblies, but Clutch never creates a WebView.
 * `src/control.rs` and `src/session.rs` manage the line-delimited JSON control pipe, random capabilities, QR data, lifetimes and cancellation. There is no remote management API. Losing the parent pipe shuts down the host.
 * `src/files/` and `src/files.rs` enforce a common filesystem boundary for browser browsing, uploads, and ZIP downloads. Windows handle checks reject path redirects and short-name aliases.
-* `src/http/`, `src/http.rs` and `src/smb.rs` implement HTTP/1 transfers and embedded userspace SMB2/3 sharing. `src/page.rs` and `src/guest/` render the recipient page without JavaScript or external assets.
+* `src/http/`, `src/http.rs` and `src/localsend.rs` implement HTTP/1 browser transfers and TLS-encrypted LocalSend v2.1 discovery, push, receive, and download endpoints. `src/page.rs` and `src/guest/` render the recipient page without JavaScript or external assets.
 
 Clutch is available under the [MIT license](LICENSE).

@@ -1,9 +1,12 @@
-use crate::files::Scope;
+use crate::{files::Scope, localsend::LocalSendHandle};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::{
     net::SocketAddr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio_util::sync::CancellationToken;
@@ -34,7 +37,7 @@ pub struct Share {
     pub access: Access,
     pub protect: bool,
     pub password: Option<String>,
-    pub smb: Option<(SocketAddr, String)>,
+    pub localsend: Option<Arc<LocalSendHandle>>,
     pub cancel: CancellationToken,
     pub downloads: AtomicU64,
     until: Instant,
@@ -48,7 +51,7 @@ impl Share {
         access: Access,
         protect: bool,
         password: Option<String>,
-        smb: Option<(SocketAddr, String)>,
+        localsend: Option<Arc<LocalSendHandle>>,
         ttl: Duration,
     ) -> Result<Self, &'static str> {
         Ok(Self {
@@ -58,7 +61,7 @@ impl Share {
             access,
             protect,
             password,
-            smb,
+            localsend,
             cancel: CancellationToken::new(),
             downloads: AtomicU64::new(0),
             until: Instant::now() + ttl,
@@ -88,14 +91,6 @@ impl Share {
         format!("http://{}{}/", self.addr, self.base())
     }
 
-    pub fn smb_url(&self) -> Option<String> {
-        self.smb.as_ref().map(|(addr, _)| format!("smb://{addr}"))
-    }
-
-    pub fn smb_share(&self) -> Option<&str> {
-        self.smb.as_ref().map(|(_, share)| share.as_str())
-    }
-
     pub fn info(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
@@ -112,8 +107,10 @@ impl Share {
             "protect": self.protect,
             "username": self.password.as_ref().map(|_| "clutch"),
             "password": self.password,
-            "smbUrl": self.smb_url(),
-            "smbShare": self.smb_share(),
+            "localSend": self.localsend.is_some(),
+            "localSendPort": self.localsend.as_ref().map(|ls| ls.addr.port()),
+            "localSendAlias": self.localsend.as_ref().map(|ls| ls.alias.as_str()),
+            "localSendAddr": self.localsend.as_ref().map(|ls| ls.addr.to_string()),
         })
     }
 }
@@ -131,12 +128,10 @@ mod tests {
             Access::Read,
             true,
             Some("secretpass".into()),
-            Some(("127.0.0.1:44555".parse().unwrap(), "Photos".into())),
+            None,
             Duration::from_secs(90),
         )
         .unwrap();
-        assert_eq!(share.smb_url().as_deref(), Some("smb://127.0.0.1:44555"));
-        assert_eq!(share.smb_share(), Some("Photos"));
         assert!(share.active());
         share.until = Instant::now();
         assert!(!share.active());

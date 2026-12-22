@@ -2,8 +2,8 @@ use crate::{
     Share,
     files::Scope,
     http,
+    localsend::{BoundLocalSend, DEFAULT_PORT},
     session::{Access, secret},
-    smb::BoundSmb,
 };
 use qrcode::{Color, QrCode};
 use serde::Deserialize;
@@ -29,8 +29,8 @@ enum Command {
         minutes: u32,
         access: Access,
         protect: bool,
-        #[serde(default)]
-        smb: bool,
+        #[serde(rename = "localSend", default)]
+        local_send: bool,
         #[serde(rename = "confirmDrive", default)]
         confirm_drive: bool,
     },
@@ -38,10 +38,34 @@ enum Command {
     Qr {
         id: String,
     },
+    LocalSendDevices {
+        id: String,
+        #[serde(default)]
+        refresh: bool,
+    },
+    LocalSendProbe {
+        id: String,
+        ip: Ipv4Addr,
+        #[serde(default = "default_ls_port")]
+        port: u16,
+    },
+    LocalSendSend {
+        id: String,
+        fingerprint: String,
+        #[serde(default)]
+        pin: Option<String>,
+    },
+    LocalSendCancel {
+        id: String,
+    },
     Stop {
         id: String,
     },
     StopAll,
+}
+
+fn default_ls_port() -> u16 {
+    DEFAULT_PORT
 }
 
 fn networks() -> Vec<Value> {
@@ -111,12 +135,7 @@ impl Host {
                 Ok(Value::Null)
             }
             Command::Qr { id } => {
-                let share = self
-                    .shares
-                    .iter()
-                    .filter_map(Weak::upgrade)
-                    .find(|s| s.id == id)
-                    .ok_or("Link expired.")?;
+                let share = self.find_share(&id)?;
                 let code = QrCode::new(share.url()).map_err(|_| "Unable to encode this link.")?;
                 let cells: String = code
                     .to_colors()
@@ -125,6 +144,43 @@ impl Host {
                     .collect();
                 Ok(json!({"width": code.width(), "cells": cells}))
             }
+            Command::LocalSendDevices { id, refresh } => {
+                let share = self.find_share(&id)?;
+                let ls = share
+                    .localsend
+                    .as_ref()
+                    .ok_or("LocalSend is not enabled for this share.")?;
+                Ok(ls.snapshot(refresh).await)
+            }
+            Command::LocalSendProbe { id, ip, port } => {
+                let share = self.find_share(&id)?;
+                let ls = share
+                    .localsend
+                    .as_ref()
+                    .ok_or("LocalSend is not enabled for this share.")?;
+                ls.probe_ip(ip, port).await
+            }
+            Command::LocalSendSend {
+                id,
+                fingerprint,
+                pin,
+            } => {
+                let share = self.find_share(&id)?;
+                let ls = share
+                    .localsend
+                    .as_ref()
+                    .ok_or("LocalSend is not enabled for this share.")?
+                    .clone();
+                ls.start_send(share, &fingerprint, pin).await?;
+                Ok(Value::Null)
+            }
+            Command::LocalSendCancel { id } => {
+                let share = self.find_share(&id)?;
+                if let Some(ls) = share.localsend.as_ref() {
+                    ls.cancel_send().await;
+                }
+                Ok(Value::Null)
+            }
             Command::Create {
                 path,
                 mut paths,
@@ -132,7 +188,7 @@ impl Host {
                 minutes,
                 access,
                 protect,
-                smb,
+                local_send,
                 confirm_drive,
             } => {
                 if self.shares.len() >= 24 {
@@ -158,15 +214,14 @@ impl Host {
                 if (!scope.is_dir() || scope.is_bundle()) && access != Access::Read {
                     return Err("Only single folders and drives support Read & write access.");
                 }
-                if (!scope.is_dir() || scope.is_bundle()) && smb {
-                    return Err("SMB sharing is available for single folders and drives.");
+                if scope.is_drive() && local_send {
+                    return Err(
+                        "LocalSend isn't available for entire drives. Select specific files or folders.",
+                    );
                 }
                 let password = protect.then(secret::<12>).transpose()?;
-                let bound_smb = if smb {
-                    Some(
-                        BoundSmb::bind(scope.path(), scope.name(), ip, access, password.as_deref())
-                            .await?,
-                    )
+                let bound_ls = if local_send {
+                    Some(BoundLocalSend::bind(ip).await?)
                 } else {
                     None
                 };
@@ -177,12 +232,12 @@ impl Host {
                     .local_addr()
                     .map_err(|_| "Can't determine the local address.")?;
                 let ttl = Duration::from_secs(u64::from(minutes) * 60);
-                let smb_info = bound_smb.as_ref().map(|b| (b.addr, b.share_name.clone()));
+                let ls_handle = bound_ls.as_ref().map(|b| b.handle.clone());
                 let share = Arc::new(Share::new(
-                    scope, addr, access, protect, password, smb_info, ttl,
+                    scope, addr, access, protect, password, ls_handle, ttl,
                 )?);
-                if let Some(smb_server) = bound_smb {
-                    smb_server.spawn(share.cancel.clone());
+                if let Some(ls) = bound_ls {
+                    ls.spawn(share.clone());
                 }
                 tokio::spawn(http::serve(listener, share.clone()));
                 let info = share.info();
@@ -190,5 +245,13 @@ impl Host {
                 Ok(info)
             }
         }
+    }
+
+    fn find_share(&self, id: &str) -> Result<Arc<Share>, &'static str> {
+        self.shares
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|s| s.id == id)
+            .ok_or("Link expired.")
     }
 }

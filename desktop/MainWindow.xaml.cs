@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
     private readonly HostClient host = new();
     private readonly UISettings uiSettings = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer localSendTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(3.2) };
     private readonly Dictionary<string, string[]> tempFilesByShare = new();
     private readonly nint hwnd;
@@ -107,7 +108,7 @@ public sealed partial class MainWindow : Window
         ExplorerMenu.DeduplicateLegacyIfModernActive();
 
         // Enable GPU compositor Translation animations on animated surfaces.
-        foreach (UIElement el in new UIElement[] { Home, SettingsView, Form, Result, BrowserPanel, SmbPanel, NoticeHost, IllusGroup, IllusPapers, DropButtons })
+        foreach (UIElement el in new UIElement[] { Home, SettingsView, Form, Result, BrowserPanel, LocalSendPanel, NoticeHost, IllusGroup, IllusPapers, DropButtons })
             ElementCompositionPreview.SetIsTranslationEnabled(el, true);
         ElementCompositionPreview.GetElementVisual(HeroScrollDivider).Opacity = 0f;
 
@@ -127,10 +128,12 @@ public sealed partial class MainWindow : Window
         {
             RemoveWindowSubclass(hwnd, subclassDelegate, SubclassId);
             timer.Stop();
+            localSendTimer.Stop();
             dismiss.Stop();
             CleanupAllTempFiles();
             host.Dispose();
         };
+        localSendTimer.Tick += async (_, _) => await PollLocalSendAsync(refresh: false);
         dismiss.Tick += (_, _) =>
         {
             Notice.IsOpen = false;
@@ -317,9 +320,11 @@ public sealed partial class MainWindow : Window
         SetHeroDivider(false);
         if (page != Result)
         {
+            localSendTimer.Stop();
             selected = null;
             Link.Text = BrowserUser.Text = BrowserPass.Text = "";
-            SmbAddress.Text = SmbShareName.Text = SmbUser.Text = SmbPass.Text = "";
+            LocalSendDevicesList.Children.Clear();
+            LocalSendTransferCard.Visibility = Visibility.Collapsed;
             Code.Source = null;
         }
         if (page != Form && page != Result)
@@ -497,7 +502,7 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             Content = new StackPanel { Spacing = 2, Children = { name, info } }
         };
-        ToolTipService.SetToolTip(details, $"{share.Path}\nShow link, QR code, and SMB details");
+        ToolTipService.SetToolTip(details, $"{share.Path}\nShow link, QR code, and LocalSend details");
         details.Click += async (_, _) => await Run(() => ShowLink(share, false));
         var copy = new Button { Content = "Copy link", Style = (Style)Application.Current.Resources["Choice"], Padding = new Thickness(12, 6, 12, 6) };
         copy.Click += (_, _) => Copy(share.Url, "Link copied");
@@ -520,10 +525,10 @@ public sealed partial class MainWindow : Window
     private static string Summary(Share share)
     {
         var access = share.Access == "readwrite" ? "Read & write" : "Read";
-        var smb = share.SmbUrl != null ? "  ·  SMB" : "";
+        var ls = share.LocalSend ? "  ·  LocalSend" : "";
         var pwd = share.Protect ? "  ·  Password" : "";
         var transfers = share.Downloads == 0 ? "" : $"  ·  {share.Downloads} started";
-        return $"{access}{smb}{pwd}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
+        return $"{access}{ls}{pwd}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
     }
 
     private async Task Stop(string? id)

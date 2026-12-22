@@ -29,11 +29,14 @@ const ECS_ENABLED: u32 = 0;
 const ECS_HIDDEN: u32 = 2;
 const ECF_DEFAULT: u32 = 0;
 const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
-const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
-const PROC_THREAD_ATTRIBUTE_PARENT_PROCESS: usize = 0x0002_0000;
-const PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY: usize = 0x0002_0012;
-const PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE: u32 = 0x01;
-const PROCESS_CREATE_PROCESS: u32 = 0x0080;
+const CLSCTX_LOCAL_SERVER: u32 = 4;
+const SWC_DESKTOP: i32 = 0x8;
+const SWFO_NEEDDISPATCH: i32 = 0x1;
+const SVGIO_BACKGROUND: u32 = 0;
+const VT_EMPTY: u16 = 0;
+const VT_I4: u16 = 3;
+const VT_BSTR: u16 = 8;
+const SW_SHOWNORMAL: i32 = 1;
 const ASFW_ANY: u32 = 0xFFFF_FFFF;
 
 #[repr(C)]
@@ -77,8 +80,118 @@ const IID_IEXPLORERCOMMAND: GUID = GUID {
     data4: [0xB5, 0x7C, 0xC7, 0xB1, 0xC3, 0x23, 0xE0, 0xB9],
 };
 
+// {9BA05972-F6A8-11CF-A442-00A0C90A8F39}
+const CLSID_SHELLWINDOWS: GUID = GUID {
+    data1: 0x9BA0_5972,
+    data2: 0xF6A8,
+    data3: 0x11CF,
+    data4: [0xA4, 0x42, 0x00, 0xA0, 0xC9, 0x0A, 0x8F, 0x39],
+};
+
+// {85CB6900-4D95-11CF-960C-0080C7F4EE85}
+const IID_ISHELLWINDOWS: GUID = GUID {
+    data1: 0x85CB_6900,
+    data2: 0x4D95,
+    data3: 0x11CF,
+    data4: [0x96, 0x0C, 0x00, 0x80, 0xC7, 0xF4, 0xEE, 0x85],
+};
+
+// {6D5140C1-7436-11CE-8034-00AA006009FA}
+const IID_ISERVICEPROVIDER: GUID = GUID {
+    data1: 0x6D51_40C1,
+    data2: 0x7436,
+    data3: 0x11CE,
+    data4: [0x80, 0x34, 0x00, 0xAA, 0x00, 0x60, 0x09, 0xFA],
+};
+
+// {4C96BE40-915C-11CF-99D3-00AA004AE837}
+const SID_STOPLEVELBROWSER: GUID = GUID {
+    data1: 0x4C96_BE40,
+    data2: 0x915C,
+    data3: 0x11CF,
+    data4: [0x99, 0xD3, 0x00, 0xAA, 0x00, 0x4A, 0xE8, 0x37],
+};
+
+// {000214E2-0000-0000-C000-000000000046}
+const IID_ISHELLBROWSER: GUID = GUID {
+    data1: 0x0002_14E2,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+
+// {00020400-0000-0000-C000-000000000046}
+const IID_IDISPATCH: GUID = GUID {
+    data1: 0x0002_0400,
+    data2: 0x0000,
+    data3: 0x0000,
+    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+};
+
+// {E7A1AF80-4D96-11CF-960C-0080C7F4EE85}
+const IID_ISHELLFOLDERVIEWDUAL: GUID = GUID {
+    data1: 0xE7A1_AF80,
+    data2: 0x4D96,
+    data3: 0x11CF,
+    data4: [0x96, 0x0C, 0x00, 0x80, 0xC7, 0xF4, 0xEE, 0x85],
+};
+
+// {A4C6892C-3BA9-11D2-9DEA-00C04FB16162}
+const IID_ISHELLDISPATCH2: GUID = GUID {
+    data1: 0xA4C6_892C,
+    data2: 0x3BA9,
+    data3: 0x11D2,
+    data4: [0x9D, 0xEA, 0x00, 0xC0, 0x4F, 0xB1, 0x61, 0x62],
+};
+
 static MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static LIVE_OBJECTS: AtomicU32 = AtomicU32::new(0);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VARIANT {
+    vt: u16,
+    r1: u16,
+    r2: u16,
+    r3: u16,
+    data: u64,
+    pad: u64,
+}
+
+impl VARIANT {
+    const fn empty() -> Self {
+        Self {
+            vt: VT_EMPTY,
+            r1: 0,
+            r2: 0,
+            r3: 0,
+            data: 0,
+            pad: 0,
+        }
+    }
+
+    const fn i4(val: i32) -> Self {
+        Self {
+            vt: VT_I4,
+            r1: 0,
+            r2: 0,
+            r3: 0,
+            data: val as u32 as u64,
+            pad: 0,
+        }
+    }
+
+    fn bstr(ptr: *mut u16) -> Self {
+        Self {
+            vt: VT_BSTR,
+            r1: 0,
+            r2: 0,
+            r3: 0,
+            data: ptr as usize as u64,
+            pad: 0,
+        }
+    }
+}
 
 #[repr(C)]
 struct STARTUPINFOW {
@@ -103,12 +216,6 @@ struct STARTUPINFOW {
 }
 
 #[repr(C)]
-struct STARTUPINFOEXW {
-    startup_info: STARTUPINFOW,
-    attribute_list: *mut c_void,
-}
-
-#[repr(C)]
 struct PROCESS_INFORMATION {
     hProcess: *mut c_void,
     hThread: *mut c_void,
@@ -120,13 +227,24 @@ struct PROCESS_INFORMATION {
 unsafe extern "system" {
     fn CoTaskMemAlloc(cb: usize) -> *mut c_void;
     fn CoTaskMemFree(pv: *mut c_void);
+    fn CoCreateInstance(
+        rclsid: *const GUID,
+        outer: *mut c_void,
+        cls_ctx: u32,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> HRESULT;
+}
+
+#[link(name = "oleaut32")]
+unsafe extern "system" {
+    fn SysAllocStringLen(str_in: *const u16, ui: u32) -> *mut u16;
+    fn SysFreeString(bstr: *mut u16);
 }
 
 #[link(name = "user32")]
 unsafe extern "system" {
     fn AllowSetForegroundWindow(dwProcessId: u32) -> i32;
-    fn GetShellWindow() -> *mut c_void;
-    fn GetWindowThreadProcessId(hWnd: *mut c_void, lpdwProcessId: *mut u32) -> u32;
 }
 
 #[link(name = "kernel32")]
@@ -134,24 +252,7 @@ unsafe extern "system" {
     fn GetModuleFileNameW(hModule: *mut c_void, lpFilename: *mut u16, nSize: u32) -> u32;
     fn GetCurrentProcessId() -> u32;
     fn GetTickCount64() -> u64;
-    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut c_void;
     fn CloseHandle(hObject: *mut c_void) -> i32;
-    fn InitializeProcThreadAttributeList(
-        lpAttributeList: *mut c_void,
-        dwAttributeCount: u32,
-        dwFlags: u32,
-        lpSize: *mut usize,
-    ) -> i32;
-    fn UpdateProcThreadAttribute(
-        lpAttributeList: *mut c_void,
-        dwFlags: u32,
-        Attribute: usize,
-        lpValue: *const c_void,
-        cbSize: usize,
-        lpPreviousValue: *mut c_void,
-        lpReturnSize: *mut usize,
-    ) -> i32;
-    fn DeleteProcThreadAttributeList(lpAttributeList: *mut c_void);
     fn CreateProcessW(
         lpApplicationName: *const u16,
         lpCommandLine: *mut u16,
@@ -164,6 +265,135 @@ unsafe extern "system" {
         lpStartupInfo: *const STARTUPINFOW,
         lpProcessInformation: *mut PROCESS_INFORMATION,
     ) -> i32;
+}
+
+// --- Client-side Explorer COM vtables (for unpackaged launch via explorer.exe) ---
+
+#[repr(C)]
+struct IUnknownObj {
+    vtbl: *const IUnknownVtbl,
+}
+
+#[repr(C)]
+struct IUnknownVtbl {
+    QueryInterface:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    AddRef: unsafe extern "system" fn(*mut c_void) -> u32,
+    Release: unsafe extern "system" fn(*mut c_void) -> u32,
+}
+
+#[repr(C)]
+struct IShellWindowsVtbl {
+    _base: [*const c_void; 15], // IUnknown(3) + IDispatch(4) + 8 methods before FindWindowSW
+    FindWindowSW: unsafe extern "system" fn(
+        *mut IShellWindows,
+        *const VARIANT,
+        *const VARIANT,
+        i32,
+        *mut i32,
+        i32,
+        *mut *mut c_void,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct IShellWindows {
+    vtbl: *const IShellWindowsVtbl,
+}
+
+#[repr(C)]
+struct IServiceProviderVtbl {
+    _base: [*const c_void; 3],
+    QueryService: unsafe extern "system" fn(
+        *mut IServiceProvider,
+        *const GUID,
+        *const GUID,
+        *mut *mut c_void,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct IServiceProvider {
+    vtbl: *const IServiceProviderVtbl,
+}
+
+#[repr(C)]
+struct IShellBrowserVtbl {
+    _base: [*const c_void; 15], // IUnknown(3) + IOleWindow(2) + 10 methods before QueryActiveShellView
+    QueryActiveShellView:
+        unsafe extern "system" fn(*mut IShellBrowser, *mut *mut IShellView) -> HRESULT,
+}
+
+#[repr(C)]
+struct IShellBrowser {
+    vtbl: *const IShellBrowserVtbl,
+}
+
+#[repr(C)]
+struct IShellViewVtbl {
+    _base: [*const c_void; 15], // IUnknown(3) + IOleWindow(2) + 10 methods before GetItemObject
+    GetItemObject:
+        unsafe extern "system" fn(*mut IShellView, u32, *const GUID, *mut *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+struct IShellView {
+    vtbl: *const IShellViewVtbl,
+}
+
+#[repr(C)]
+struct IShellFolderViewDualVtbl {
+    _base: [*const c_void; 7], // IUnknown(3) + IDispatch(4)
+    get_Application:
+        unsafe extern "system" fn(*mut IShellFolderViewDual, *mut *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+struct IShellFolderViewDual {
+    vtbl: *const IShellFolderViewDualVtbl,
+}
+
+#[repr(C)]
+struct IShellDispatch2Vtbl {
+    _base: [*const c_void; 31], // IUnknown(3) + IDispatch(4) + IShellDispatch(23) + IsRestricted(1)
+    ShellExecute: unsafe extern "system" fn(
+        *mut IShellDispatch2,
+        *mut u16,
+        VARIANT,
+        VARIANT,
+        VARIANT,
+        VARIANT,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct IShellDispatch2 {
+    vtbl: *const IShellDispatch2Vtbl,
+}
+
+unsafe fn com_release(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        let obj = ptr as *mut IUnknownObj;
+        unsafe { ((*(*obj).vtbl).Release)(ptr) };
+    }
+}
+
+unsafe fn com_qi(ptr: *mut c_void, riid: *const GUID) -> *mut c_void {
+    if ptr.is_null() {
+        return null_mut();
+    }
+    let mut out: *mut c_void = null_mut();
+    let obj = ptr as *mut IUnknownObj;
+    if unsafe { ((*(*obj).vtbl).QueryInterface)(ptr, riid, &mut out) } == S_OK {
+        out
+    } else {
+        null_mut()
+    }
+}
+
+unsafe fn alloc_bstr(text: &str) -> *mut u16 {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    unsafe { SysAllocStringLen(units.as_ptr(), units.len() as u32) }
 }
 
 // --- Client-side IShellItem & IShellItemArray vtables ---
@@ -449,63 +679,161 @@ unsafe extern "system" fn cmd_get_state(
     S_OK
 }
 
-/// Launches `Clutch.exe` outside of the COM surrogate's sparse package identity so the
-/// unpackaged WinUI 3 bootstrapper initializes normally and shares the user's activation pipe.
-unsafe fn spawn_with_attr(
-    wide_exe: &[u16],
-    cmdline: &str,
-    wide_dir: Option<&[u16]>,
-    attr: Option<(usize, *const c_void, usize)>,
-) -> bool {
-    let mut wide_cmd: Vec<u16> = cmdline.encode_utf16().chain(Some(0)).collect();
-    let mut attr_buf: Vec<u64> = Vec::new();
-    let mut has_attrs = false;
+/// Asks `explorer.exe` via COM (`IShellWindows` → `IShellDispatch2::ShellExecute`) to launch
+/// `Clutch.exe` from outside `dllhost.exe`'s sparse package identity so the unpackaged WinUI 3
+/// bootstrapper initializes normally instead of failing with `ERROR_NOT_SUPPORTED (0x80070032)`.
+unsafe fn launch_via_explorer(exe: &std::path::Path, args: &str) -> bool {
+    let mut sw_raw: *mut c_void = null_mut();
+    if unsafe {
+        CoCreateInstance(
+            &CLSID_SHELLWINDOWS,
+            null_mut(),
+            CLSCTX_LOCAL_SERVER,
+            &IID_ISHELLWINDOWS,
+            &mut sw_raw,
+        )
+    } != S_OK
+        || sw_raw.is_null()
+    {
+        return false;
+    }
 
-    if let Some((attr_id, value_ptr, value_size)) = attr {
-        let mut attr_size = 0usize;
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut attr_size) };
-        if attr_size > 0 {
-            attr_buf = vec![0u64; attr_size.div_ceil(8)];
-            let attr_list = attr_buf.as_mut_ptr() as *mut c_void;
-            if unsafe { InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_size) } != 0 {
-                if unsafe {
-                    UpdateProcThreadAttribute(
-                        attr_list,
-                        0,
-                        attr_id,
-                        value_ptr,
-                        value_size,
-                        null_mut(),
-                        null_mut(),
-                    )
-                } != 0
+    let mut launched = false;
+    let sw = sw_raw as *mut IShellWindows;
+    let loc = VARIANT::i4(0); // CSIDL_DESKTOP
+    let empty = VARIANT::empty();
+    let mut hwnd = 0i32;
+    let mut disp_raw: *mut c_void = null_mut();
+    if unsafe {
+        ((*(*sw).vtbl).FindWindowSW)(
+            sw,
+            &loc,
+            &empty,
+            SWC_DESKTOP,
+            &mut hwnd,
+            SWFO_NEEDDISPATCH,
+            &mut disp_raw,
+        )
+    } == S_OK
+        && !disp_raw.is_null()
+    {
+        let sp_raw = unsafe { com_qi(disp_raw, &IID_ISERVICEPROVIDER) };
+        if !sp_raw.is_null() {
+            let sp = sp_raw as *mut IServiceProvider;
+            let mut browser_raw: *mut c_void = null_mut();
+            if unsafe {
+                ((*(*sp).vtbl).QueryService)(
+                    sp,
+                    &SID_STOPLEVELBROWSER,
+                    &IID_ISHELLBROWSER,
+                    &mut browser_raw,
+                )
+            } == S_OK
+                && !browser_raw.is_null()
+            {
+                let browser = browser_raw as *mut IShellBrowser;
+                let mut view: *mut IShellView = null_mut();
+                if unsafe { ((*(*browser).vtbl).QueryActiveShellView)(browser, &mut view) } == S_OK
+                    && !view.is_null()
                 {
-                    has_attrs = true;
-                } else {
-                    unsafe { DeleteProcThreadAttributeList(attr_list) };
+                    let mut bg_disp: *mut c_void = null_mut();
+                    if unsafe {
+                        ((*(*view).vtbl).GetItemObject)(
+                            view,
+                            SVGIO_BACKGROUND,
+                            &IID_IDISPATCH,
+                            &mut bg_disp,
+                        )
+                    } == S_OK
+                        && !bg_disp.is_null()
+                    {
+                        let folder_raw = unsafe { com_qi(bg_disp, &IID_ISHELLFOLDERVIEWDUAL) };
+                        if !folder_raw.is_null() {
+                            let folder = folder_raw as *mut IShellFolderViewDual;
+                            let mut app_raw: *mut c_void = null_mut();
+                            if unsafe { ((*(*folder).vtbl).get_Application)(folder, &mut app_raw) }
+                                == S_OK
+                                && !app_raw.is_null()
+                            {
+                                let shell2_raw = unsafe { com_qi(app_raw, &IID_ISHELLDISPATCH2) };
+                                if !shell2_raw.is_null() {
+                                    let shell2 = shell2_raw as *mut IShellDispatch2;
+                                    let bstr_exe = unsafe { alloc_bstr(&exe.to_string_lossy()) };
+                                    let bstr_args = unsafe { alloc_bstr(args) };
+                                    let bstr_dir = exe
+                                        .parent()
+                                        .map(|d| unsafe { alloc_bstr(&d.to_string_lossy()) })
+                                        .unwrap_or(null_mut());
+                                    let bstr_open = unsafe { alloc_bstr("open") };
+                                    if !bstr_exe.is_null()
+                                        && !bstr_args.is_null()
+                                        && !bstr_open.is_null()
+                                    {
+                                        let v_args = VARIANT::bstr(bstr_args);
+                                        let v_dir = if bstr_dir.is_null() {
+                                            VARIANT::empty()
+                                        } else {
+                                            VARIANT::bstr(bstr_dir)
+                                        };
+                                        let v_op = VARIANT::bstr(bstr_open);
+                                        let v_show = VARIANT::i4(SW_SHOWNORMAL);
+                                        launched = unsafe {
+                                            ((*(*shell2).vtbl).ShellExecute)(
+                                                shell2, bstr_exe, v_args, v_dir, v_op, v_show,
+                                            )
+                                        } == S_OK;
+                                    }
+                                    if !bstr_open.is_null() {
+                                        unsafe { SysFreeString(bstr_open) };
+                                    }
+                                    if !bstr_dir.is_null() {
+                                        unsafe { SysFreeString(bstr_dir) };
+                                    }
+                                    if !bstr_args.is_null() {
+                                        unsafe { SysFreeString(bstr_args) };
+                                    }
+                                    if !bstr_exe.is_null() {
+                                        unsafe { SysFreeString(bstr_exe) };
+                                    }
+                                    unsafe { com_release(shell2_raw) };
+                                }
+                                unsafe { com_release(app_raw) };
+                            }
+                            unsafe { com_release(folder_raw) };
+                        }
+                        unsafe { com_release(bg_disp) };
+                    }
+                    unsafe { com_release(view as *mut c_void) };
                 }
+                unsafe { com_release(browser_raw) };
             }
+            unsafe { com_release(sp_raw) };
         }
-        if !has_attrs {
-            return false;
-        }
+        unsafe { com_release(disp_raw) };
     }
+    unsafe { com_release(sw_raw) };
+    launched
+}
 
-    let mut si_ex: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
-    si_ex.startup_info.cb = if has_attrs {
-        std::mem::size_of::<STARTUPINFOEXW>() as u32
-    } else {
-        std::mem::size_of::<STARTUPINFOW>() as u32
-    };
-    if has_attrs {
-        si_ex.attribute_list = attr_buf.as_mut_ptr() as *mut c_void;
-    }
+unsafe fn launch_direct_fallback(exe: &std::path::Path, args: &str) -> bool {
+    let cmdline = format!("\"{}\" {args}", exe.display());
+    let wide_exe: Vec<u16> = exe
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut wide_cmd: Vec<u16> = cmdline.encode_utf16().chain(Some(0)).collect();
+    let wide_dir: Option<Vec<u16>> = exe.parent().map(|d| {
+        d.as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(Some(0))
+            .collect()
+    });
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    let flags = if has_attrs {
-        EXTENDED_STARTUPINFO_PRESENT
-    } else {
-        0
-    };
     let ok = unsafe {
         CreateProcessW(
             wide_exe.as_ptr(),
@@ -513,16 +841,13 @@ unsafe fn spawn_with_attr(
             null_mut(),
             null_mut(),
             0,
-            flags,
+            0,
             null_mut(),
-            wide_dir.map_or(ptr::null(), |d| d.as_ptr()),
-            &raw const si_ex.startup_info,
+            wide_dir.as_ref().map_or(ptr::null(), |d| d.as_ptr()),
+            &raw const si,
             &mut pi,
         )
     };
-    if has_attrs {
-        unsafe { DeleteProcThreadAttributeList(attr_buf.as_mut_ptr() as *mut c_void) };
-    }
     if ok != 0 {
         unsafe { AllowSetForegroundWindow(pi.dwProcessId) };
         if !pi.hThread.is_null() {
@@ -535,74 +860,6 @@ unsafe fn spawn_with_attr(
     } else {
         false
     }
-}
-
-unsafe fn launch_unpackaged(exe: &std::path::Path, cmdline: &str) -> bool {
-    let wide_exe: Vec<u16> = exe
-        .as_os_str()
-        .to_string_lossy()
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
-    let wide_dir: Option<Vec<u16>> = exe.parent().map(|d| {
-        d.as_os_str()
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(Some(0))
-            .collect()
-    });
-    let dir_slice = wide_dir.as_deref();
-
-    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-
-    // Primary: reparent the spawned Clutch.exe to Explorer (which has no package identity),
-    // cleanly escaping dllhost.exe's Clutch.ContextMenu sparse package identity.
-    let shell_hwnd = unsafe { GetShellWindow() };
-    if !shell_hwnd.is_null() {
-        let mut explorer_pid = 0u32;
-        unsafe { GetWindowThreadProcessId(shell_hwnd, &mut explorer_pid) };
-        if explorer_pid != 0 {
-            let parent_handle = unsafe { OpenProcess(PROCESS_CREATE_PROCESS, 0, explorer_pid) };
-            if !parent_handle.is_null() {
-                let launched = unsafe {
-                    spawn_with_attr(
-                        &wide_exe,
-                        cmdline,
-                        dir_slice,
-                        Some((
-                            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
-                            (&raw const parent_handle) as *const c_void,
-                            std::mem::size_of::<*mut c_void>(),
-                        )),
-                    )
-                };
-                unsafe { CloseHandle(parent_handle) };
-                if launched {
-                    return true;
-                }
-            }
-        }
-    }
-
-    // Fallback 1: enable desktop app breakaway for the process tree (without OVERRIDE).
-    let policy: u32 = PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE;
-    if unsafe {
-        spawn_with_attr(
-            &wide_exe,
-            cmdline,
-            dir_slice,
-            Some((
-                PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
-                (&raw const policy) as *const c_void,
-                std::mem::size_of::<u32>(),
-            )),
-        )
-    } {
-        return true;
-    }
-
-    // Fallback 2: plain CreateProcessW.
-    unsafe { spawn_with_attr(&wide_exe, cmdline, dir_slice, None) }
 }
 
 unsafe extern "system" fn cmd_invoke(
@@ -618,8 +875,8 @@ unsafe extern "system" fn cmd_invoke(
         return S_OK;
     }
 
-    let cmdline = if paths.len() == 1 {
-        format!("\"{}\" --explorer \"{}|\"", exe.display(), paths[0])
+    let args = if paths.len() == 1 {
+        format!("--explorer \"{}|\"", paths[0])
     } else {
         let temp_dir = std::env::temp_dir().join("Clutch");
         let _ = fs::create_dir_all(&temp_dir);
@@ -630,10 +887,12 @@ unsafe extern "system" fn cmd_invoke(
         if fs::write(&list_path, joined.as_bytes()).is_err() {
             return E_FAIL;
         }
-        format!("\"{}\" --paths \"{}\"", exe.display(), list_path.display())
+        format!("--paths \"{}\"", list_path.display())
     };
 
-    if unsafe { launch_unpackaged(&exe, &cmdline) } {
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    if unsafe { launch_via_explorer(&exe, &args) } || unsafe { launch_direct_fallback(&exe, &args) }
+    {
         S_OK
     } else {
         E_FAIL

@@ -11,10 +11,20 @@ internal sealed record Network(string Ip, string Name)
 
 internal sealed record Share(string Id, string Name, string Path, string Url, bool Directory,
     bool Drive, bool Bundle, int Count, string Access, long Expires, ulong Downloads, bool Protect,
-    string? Username, string? Password, string? SmbUrl, string? SmbShare)
+    string? Username, string? Password, bool LocalSend, int? LocalSendPort, string? LocalSendAlias,
+    string? LocalSendAddr)
 {
     public DateTimeOffset End => DateTimeOffset.FromUnixTimeSeconds(Expires).ToLocalTime();
 }
+
+internal sealed record LocalSendPeer(string Fingerprint, string Alias, string? DeviceModel,
+    string DeviceType, string Ip, int Port, string Protocol, bool Download);
+
+internal sealed record LocalSendTransfer(string Status, string? PeerFingerprint, string? PeerAlias,
+    int FilesTotal, int FilesSent, ulong BytesTotal, ulong BytesSent, string Message);
+
+internal sealed record LocalSendSnapshot(string Alias, string Addr, int Port,
+    LocalSendPeer[] Devices, LocalSendTransfer Transfer);
 
 internal sealed record Qr(int Width, string Cells);
 

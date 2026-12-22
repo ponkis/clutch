@@ -150,7 +150,7 @@ public sealed partial class MainWindow
                 SettingsCards.Children.Add(NavCard(
                     "\uE72D",
                     "Sharing defaults",
-                    "Configure default expiration, permissions, password, and SMB by category.",
+                    "Configure default expiration, permissions, password, and LocalSend by category.",
                     () => NavigateSettings(SettingsRoute.Defaults)));
                 break;
 
@@ -245,7 +245,8 @@ public sealed partial class MainWindow
     private void RenderCategoryDefaults(ShareCategory category)
     {
         var current = settings.For(category);
-        bool allowWriteAndSmb = ShareCategories.SupportsWriteAndSmb(category);
+        bool allowWrite = ShareCategories.SupportsWrite(category);
+        bool allowLocalSend = ShareCategories.SupportsLocalSend(category);
 
         int durationIndex = Array.IndexOf(Durations, current.Minutes);
         var expiryPicker = new ComboBox
@@ -266,7 +267,7 @@ public sealed partial class MainWindow
             $"Default lifetime before shared {ShareCategories.Title(category).ToLowerInvariant()} expire.",
             expiryPicker));
 
-        if (allowWriteAndSmb)
+        if (allowWrite)
         {
             var permPicker = new ComboBox
             {
@@ -298,15 +299,15 @@ public sealed partial class MainWindow
                 SaveSettings(settings.WithCategory(category, updated));
             }));
 
-        if (allowWriteAndSmb)
+        if (allowLocalSend)
         {
             SettingsCards.Children.Add(ToggleCard(
-                "Enable SMB share by default",
-                "Expose a native smb://IP:PORT share for iPhone/iPad Files, macOS Finder, and SMB clients.",
-                current.Smb,
+                "Enable LocalSend by default",
+                "Discover and send directly to nearby iPhone, Android, Mac, or PC devices running LocalSend.",
+                current.LocalSend,
                 on =>
                 {
-                    var updated = settings.For(category) with { Smb = on };
+                    var updated = settings.For(category) with { LocalSend = on };
                     SaveSettings(settings.WithCategory(category, updated));
                 }));
         }
@@ -329,10 +330,10 @@ public sealed partial class MainWindow
     {
         int idx = Array.IndexOf(Durations, value.Minutes);
         string dur = idx >= 0 ? Labels[idx] : $"{value.Minutes} min";
-        if (!ShareCategories.SupportsWriteAndSmb(category))
-            return value.Protect ? $"{dur} · Password" : dur;
+        string extras = (value.Protect ? " · Password" : "") + (value.LocalSend ? " · LocalSend" : "");
+        if (!ShareCategories.SupportsWrite(category))
+            return $"{dur}{extras}";
         string perm = value.Access == "readwrite" ? "Read & write" : "Read";
-        string extras = (value.Protect ? " · Password" : "") + (value.Smb ? " · SMB" : "");
         return $"{dur} · {perm}{extras}";
     }
 

@@ -2,9 +2,9 @@
 mod control;
 mod files;
 mod http;
+mod localsend;
 mod page;
 mod session;
-mod smb;
 
 use session::Share;
 use std::io::{self, BufRead, Write};
