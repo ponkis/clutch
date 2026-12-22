@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
     private const nuint SC_MAXIMIZE = 0xF030;
     private const int GWL_STYLE = -16;
     private const nint WS_MAXIMIZEBOX = 0x00010000;
+    private const nint WS_MINIMIZEBOX = 0x00020000;
     private const nint WS_THICKFRAME = 0x00040000;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
@@ -221,14 +222,15 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico"));
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), false);
 
-        // Hard-lock window size and disable maximize (including titlebar double-click, Win+Up, and Snap).
+        // Hard-lock window size and hide minimize/maximize buttons so only Close (X) appears in the title bar.
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsResizable = false;
             presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
         }
         nint style = GetWindowLongPtr(hwnd, GWL_STYLE);
-        SetWindowLongPtr(hwnd, GWL_STYLE, style & ~(WS_MAXIMIZEBOX | WS_THICKFRAME));
+        SetWindowLongPtr(hwnd, GWL_STYLE, style & ~(WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_THICKFRAME));
         SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 
         subclassDelegate = HandleWindowMessage;
