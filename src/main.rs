@@ -1,8 +1,9 @@
 //! Only the parent process can manage shares, via stdin and stdout.
 mod control;
-mod dav;
 mod files;
 mod http;
+mod localsend;
+mod names;
 mod page;
 mod session;
 
@@ -11,7 +12,7 @@ use std::io::{self, BufRead, Write};
 
 #[tokio::main(worker_threads = 2)]
 async fn main() {
-    let mut host = control::Host::default();
+    let mut host = control::Host::new();
     let mut stdout = io::stdout().lock();
     // The main thread can block on the private pipe. The runtime workers
     // independently accept connections, stream files and expire links.

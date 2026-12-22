@@ -9,10 +9,10 @@ using System.Text;
 
 namespace Clutch;
 
-/// <summary>Forwards Explorer launches to the Clutch window in this logon session.</summary>
+/// <summary>Forwards Explorer launches (single or multi-selected paths) to the Clutch window in this logon session.</summary>
 internal sealed class Activation : IDisposable
 {
-    private const int MaxChars = 32767;
+    private const int MaxChars = 262_144;
     private static readonly UnicodeEncoding Utf16 = new(false, false, true);
     private static readonly TimeSpan MessageTimeout = TimeSpan.FromSeconds(2);
     private readonly CancellationTokenSource stop = new();
@@ -20,12 +20,13 @@ internal sealed class Activation : IDisposable
     private NamedPipeServerStream? server;
     private bool disposed;
 
-    public bool Start(string? path, Action<string?> receive)
+    public bool Start(string[]? paths, Action<string[]?> receive)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(receive);
         if (instance != null) throw new InvalidOperationException("Clutch is already listening.");
-        if (path?.Length > MaxChars) throw new PathTooLongException("The selected path is too long.");
+        string? payload = paths is { Length: > 0 } ? string.Join('\0', paths) : null;
+        if (payload?.Length > MaxChars) throw new PathTooLongException("The selected paths are too long.");
 
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User ?? throw new InvalidOperationException("Cannot identify the current Windows user.");
@@ -37,8 +38,6 @@ internal sealed class Activation : IDisposable
         {
             do
             {
-                // Keep the handle alive without taking thread-affine mutex ownership.
-                // Close a secondary handle before connecting so a dying primary can be replaced.
                 var gate = new Mutex(false, name, new NamedWaitHandleOptions
                 {
                     CurrentSessionOnly = true,
@@ -62,15 +61,14 @@ internal sealed class Activation : IDisposable
                 }
                 catch (TimeoutException)
                 {
-                    continue; // The primary may be starting, busy, or shutting down.
+                    continue;
                 }
                 if (!GetNamedPipeServerSessionId(client.SafePipeHandle, out uint peer) || peer != session)
                     throw new UnauthorizedAccessException("Clutch is running in a different Windows session.");
                 if (GetNamedPipeServerProcessId(client.SafePipeHandle, out uint pid))
                     AllowSetForegroundWindow(pid);
 
-                // Once sent, don't retry an uncertain result and risk creating a duplicate link.
-                ForwardAsync(client, path).GetAwaiter().GetResult();
+                ForwardAsync(client, payload).GetAwaiter().GetResult();
                 return false;
             } while (timer.Elapsed < TimeSpan.FromSeconds(4));
             throw new TimeoutException();
@@ -85,7 +83,6 @@ internal sealed class Activation : IDisposable
 
     private static NamedPipeServerStream CreateServer(string name, SecurityIdentifier user)
     {
-        // CurrentUserOnly alone doesn't exclude a network logon using the same account.
         var security = new PipeSecurity();
         security.SetAccessRuleProtection(true, false);
         security.SetOwner(user);
@@ -96,19 +93,19 @@ internal sealed class Activation : IDisposable
             PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance, 4096, 4096, security);
     }
 
-    // One little-endian UTF-16 character count (-1 opens the dashboard), then the path.
-    private static async Task ForwardAsync(NamedPipeClientStream client, string? path)
+    // One little-endian UTF-16 character count (-1 opens the dashboard), then NUL-separated paths.
+    private static async Task ForwardAsync(NamedPipeClientStream client, string? payload)
     {
         using var timeout = new CancellationTokenSource(MessageTimeout);
-        byte[] message = new byte[4 + (path?.Length ?? 0) * 2];
-        BinaryPrimitives.WriteInt32LittleEndian(message, path?.Length ?? -1);
-        if (path != null) Utf16.GetBytes(path, message.AsSpan(4));
+        byte[] message = new byte[4 + (payload?.Length ?? 0) * 2];
+        BinaryPrimitives.WriteInt32LittleEndian(message, payload?.Length ?? -1);
+        if (payload != null) Utf16.GetBytes(payload, message.AsSpan(4));
         await client.WriteAsync(message, timeout.Token).ConfigureAwait(false);
         await client.ReadExactlyAsync(message.AsMemory(0, 1), timeout.Token).ConfigureAwait(false);
         if (message[0] != 1) throw new IOException("Clutch did not accept the selection.");
     }
 
-    private static async Task ListenAsync(NamedPipeServerStream pipe, int session, Action<string?> receive, CancellationToken stop)
+    private static async Task ListenAsync(NamedPipeServerStream pipe, int session, Action<string[]?> receive, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
@@ -125,14 +122,16 @@ internal sealed class Activation : IDisposable
                     await pipe.ReadExactlyAsync(header, timeout.Token);
                     int count = BinaryPrimitives.ReadInt32LittleEndian(header);
                     if (count is < -1 or > MaxChars) continue;
-                    var path = new byte[Math.Max(0, count) * 2];
-                    if (count > 0) await pipe.ReadExactlyAsync(path, timeout.Token);
+                    var raw = new byte[Math.Max(0, count) * 2];
+                    if (count > 0) await pipe.ReadExactlyAsync(raw, timeout.Token);
                     timeout.Token.ThrowIfCancellationRequested();
-                    receive(count == -1 ? null : Utf16.GetString(path));
+                    string[]? paths = count <= 0
+                        ? null
+                        : Utf16.GetString(raw).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                    receive(paths);
 
                     header[0] = 1;
                     await pipe.WriteAsync(header.AsMemory(0, 1), timeout.Token);
-                    // Disconnect can discard our acknowledgement before the client has read it.
                     _ = await pipe.ReadAsync(header.AsMemory(0, 1), timeout.Token);
                 }
                 finally
@@ -143,7 +142,6 @@ internal sealed class Activation : IDisposable
             catch (Exception) when (stop.IsCancellationRequested) { return; }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or DecoderFallbackException)
             {
-                // A short-lived or malformed client must not disable subsequent Explorer launches.
                 Debug.WriteLine(ex.Message);
             }
         }

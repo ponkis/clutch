@@ -10,29 +10,62 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
+    private static string[]? ParseLaunchArgs()
+    {
+        var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        return args switch
+        {
+            ["--explorer", .. var values] when values.Length > 0 => values
+                .Select(v => v.EndsWith('|') ? v[..^1] : v)
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .ToArray(),
+            ["--share", .. var values] when values.Length > 0 => values
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .ToArray(),
+            ["--paths", var listFile] => ReadPathsFile(listFile),
+            _ => null
+        };
+    }
+
+    private static string[]? ReadPathsFile(string file)
+    {
+        try
+        {
+            var lines = File.ReadAllLines(file)
+                .Select(l => l.Trim())
+                .Where(l => !string.IsNullOrEmpty(l))
+                .ToArray();
+            return lines.Length > 0 ? lines : null;
+        }
+        finally
+        {
+            try { File.Delete(file); } catch { }
+        }
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
         {
-            string? path = Environment.GetCommandLineArgs().Skip(1).ToArray() switch
-            {
-                ["--explorer", var value] when value.EndsWith('|') => value[..^1],
-                ["--share", var value] => value,
-                _ => null
-            };
+            var prefs = Preferences.Read();
+            Loc.Initialize(prefs.Language, overrides: Loc.UserDirectory);
+
+            string[]? paths = ParseLaunchArgs();
             var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-            if (!activation.Start(path, next => queue.TryEnqueue(() => window?.Present(next))))
+            if (!activation.Start(paths, next => queue.TryEnqueue(() => window?.Present(next))))
             {
                 Exit();
                 return;
             }
-            window = new MainWindow();
+            window = new MainWindow(prefs);
             window.Closed += (_, _) => activation.Dispose();
-            window.Present(path);
+            window.Present(paths);
         }
         catch (Exception ex)
         {
-            MessageBoxW(0, ex.Message, "Clutch couldn't start", 0x10);
+            string title = "Clutch couldn't start";
+            try { title = Loc.Get("StartupErrorTitle"); } catch { }
+            MessageBoxW(0, ex.Message, title, 0x10);
             Exit();
         }
     }

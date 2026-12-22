@@ -11,14 +11,16 @@
     <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Clutch.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="Assets\Clutch.svg;Assets\Clutch.ico" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="..\Languages\en.json" LogicalName="Clutch.English.json" />
+    <Content Include="..\Languages\*.json" Link="Languages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Clutch.svg;Assets\Clutch.ico;Assets\ClutchLogo.png;AppxManifest.xml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\target\release\clutch-host.exe" Link="clutch-host.exe" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\shell\target\release\clutch_shell.dll" Link="clutch_shell.dll" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4948" />
   </ItemGroup>

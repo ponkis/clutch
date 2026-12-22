@@ -1,6 +1,8 @@
-//! One user-selected root. HTTP, DAV and archives all go through this boundary.
+//! One user-selected root or a virtual bundle of selected items.
+//! HTTP and archive transfers all go through this boundary.
 
 use std::{
+    collections::HashSet,
     fs::{self, File, Metadata},
     io,
     path::{Path, PathBuf},
@@ -14,18 +16,36 @@ mod tests;
 mod windows;
 
 const MAX_CHILDREN: usize = 10_000;
+const MAX_BUNDLE_ITEMS: usize = 1_000;
 const MAX_DEPTH: usize = 64;
 const MAX_PATH_BYTES: usize = 4096;
 
 #[derive(Debug)]
-pub struct Scope {
-    source: PathBuf,
-    root: PathBuf,
+struct BundleMember {
     name: String,
-    directory: bool,
-    // Keep the original selection in place for the lifetime of the link.
-    #[cfg(windows)]
-    _root_handle: File,
+    scope: Scope,
+}
+
+#[derive(Debug)]
+enum Kind {
+    Single {
+        source: PathBuf,
+        root: PathBuf,
+        directory: bool,
+        // Keep the original selection in place for the lifetime of the link.
+        #[cfg(windows)]
+        _root_handle: File,
+    },
+    Bundle {
+        display_path: PathBuf,
+        members: Vec<BundleMember>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Scope {
+    name: String,
+    kind: Kind,
 }
 
 #[derive(Debug)]
@@ -112,6 +132,26 @@ fn visible(metadata: &Metadata) -> bool {
     supported(metadata)
 }
 
+fn disambiguate(base: &str, used: &mut HashSet<String>) -> String {
+    if used.insert(base.to_lowercase()) {
+        return base.to_owned();
+    }
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (base, None),
+    };
+    for n in 1u32..10_000 {
+        let candidate = match ext {
+            Some(e) => format!("{stem} ({n}).{e}"),
+            None => format!("{stem} ({n})"),
+        };
+        if used.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+    }
+    base.to_owned()
+}
+
 impl Scope {
     pub fn open(path: &Path) -> io::Result<Self> {
         #[cfg(windows)]
@@ -142,12 +182,47 @@ impl Scope {
             None => "Drive".to_owned(),
         };
         Ok(Self {
-            source,
-            root,
             name,
-            directory: metadata.is_dir(),
-            #[cfg(windows)]
-            _root_handle: handle,
+            kind: Kind::Single {
+                source,
+                root,
+                directory: metadata.is_dir(),
+                #[cfg(windows)]
+                _root_handle: handle,
+            },
+        })
+    }
+
+    /// Opens one item directly or multiple items as a confined virtual bundle.
+    pub fn open_many(paths: &[PathBuf]) -> io::Result<Self> {
+        if paths.is_empty() || paths.len() > MAX_BUNDLE_ITEMS {
+            return Err(denied());
+        }
+        if paths.len() == 1 {
+            return Self::open(&paths[0]);
+        }
+        let mut used = HashSet::new();
+        let mut members = Vec::with_capacity(paths.len());
+        let mut display_path: Option<PathBuf> = None;
+        for path in paths {
+            let scope = Self::open(path)?;
+            if scope.is_drive() {
+                return Err(denied());
+            }
+            if display_path.is_none() {
+                display_path = scope.path().parent().map(Path::to_path_buf);
+            }
+            let name = disambiguate(scope.name(), &mut used);
+            members.push(BundleMember { name, scope });
+        }
+        members.sort_by_cached_key(|m| (!m.scope.is_dir(), m.name.to_lowercase()));
+        let count = members.len();
+        Ok(Self {
+            name: format!("{count} items"),
+            kind: Kind::Bundle {
+                display_path: display_path.unwrap_or_default(),
+                members,
+            },
         })
     }
 
@@ -156,26 +231,67 @@ impl Scope {
     }
 
     pub fn path(&self) -> &Path {
-        &self.source
+        match &self.kind {
+            Kind::Single { source, .. } => source,
+            Kind::Bundle { display_path, .. } => display_path,
+        }
     }
 
     pub fn is_dir(&self) -> bool {
-        self.directory
+        match &self.kind {
+            Kind::Single { directory, .. } => *directory,
+            Kind::Bundle { .. } => true,
+        }
     }
 
     pub fn is_drive(&self) -> bool {
-        self.root.parent().is_none()
+        match &self.kind {
+            Kind::Single { root, .. } => root.parent().is_none(),
+            Kind::Bundle { .. } => false,
+        }
+    }
+
+    pub fn is_bundle(&self) -> bool {
+        matches!(self.kind, Kind::Bundle { .. })
+    }
+
+    pub fn item_count(&self) -> usize {
+        match &self.kind {
+            Kind::Single { .. } => 1,
+            Kind::Bundle { members, .. } => members.len(),
+        }
+    }
+
+    fn split_bundle<'a>(&self, relative: &'a str) -> io::Result<(&BundleMember, &'a str)> {
+        let Kind::Bundle { members, .. } = &self.kind else {
+            return Err(denied());
+        };
+        let (head, tail) = match relative.split_once('/') {
+            Some((h, t)) => (h, t),
+            None => (relative, ""),
+        };
+        let member = members
+            .iter()
+            .find(|m| m.name == head)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Item not found"))?;
+        Ok((member, tail))
     }
 
     /// The empty string denotes the selected object, even for a single file.
     /// All other names arrive decoded once and use only '/' as a separator.
     fn locate(&self, relative: &str) -> io::Result<Located> {
+        let Kind::Single {
+            root, directory, ..
+        } = &self.kind
+        else {
+            return Err(denied());
+        };
         if relative.len() > MAX_PATH_BYTES || relative.split('/').count() > MAX_DEPTH {
             return Err(denied());
         }
-        let mut path = self.root.clone();
+        let mut path = root.clone();
         let mut metadata = fs::symlink_metadata(&path)?;
-        if !supported(&metadata) || metadata.is_dir() != self.directory {
+        if !supported(&metadata) || metadata.is_dir() != *directory {
             return Err(denied());
         }
         #[cfg(windows)]
@@ -214,6 +330,22 @@ impl Scope {
     }
 
     pub fn entry(&self, relative: &str) -> io::Result<Entry> {
+        if matches!(self.kind, Kind::Bundle { .. }) {
+            if relative.is_empty() {
+                return Ok(Entry {
+                    name: self.name.clone(),
+                    is_dir: true,
+                    size: 0,
+                    modified: None,
+                });
+            }
+            let (member, tail) = self.split_bundle(relative)?;
+            let mut entry = member.scope.entry(tail)?;
+            if tail.is_empty() {
+                entry.name = member.name.clone();
+            }
+            return Ok(entry);
+        }
         let item = self.locate(relative)?;
         let name = if relative.is_empty() {
             self.name()
@@ -224,6 +356,20 @@ impl Scope {
     }
 
     pub fn list(&self, relative: &str) -> io::Result<Vec<Entry>> {
+        if let Kind::Bundle { members, .. } = &self.kind {
+            if relative.is_empty() {
+                let mut entries = Vec::with_capacity(members.len());
+                for member in members {
+                    if let Ok(mut entry) = member.scope.entry("") {
+                        entry.name = member.name.clone();
+                        entries.push(entry);
+                    }
+                }
+                return Ok(entries);
+            }
+            let (member, tail) = self.split_bundle(relative)?;
+            return member.scope.list(tail);
+        }
         let item = self.locate(relative)?;
         if !item.metadata.is_dir() || relative.split('/').count() >= MAX_DEPTH {
             return Err(denied());
@@ -250,6 +396,13 @@ impl Scope {
     }
 
     pub fn file(&self, relative: &str) -> io::Result<File> {
+        if matches!(self.kind, Kind::Bundle { .. }) {
+            if relative.is_empty() {
+                return Err(denied());
+            }
+            let (member, tail) = self.split_bundle(relative)?;
+            return member.scope.file(tail);
+        }
         let item = self.locate(relative)?;
         if !item.metadata.is_file() {
             return Err(denied());
@@ -275,4 +428,164 @@ impl Scope {
         }
         Ok(file)
     }
+
+    fn locate_parent<'a>(&self, relative: &'a str) -> io::Result<(Located, &'a str)> {
+        if !self.is_dir()
+            || self.is_bundle()
+            || relative.is_empty()
+            || relative.len() > MAX_PATH_BYTES
+            || relative.split('/').count() > MAX_DEPTH
+        {
+            return Err(denied());
+        }
+        let (parent, name) = match relative.rsplit_once('/') {
+            Some((parent, name)) => (parent, name),
+            None => ("", relative),
+        };
+        if name.starts_with('.') || !valid_name(name) {
+            return Err(denied());
+        }
+        let located = self.locate(parent)?;
+        if !located.metadata.is_dir() {
+            return Err(denied());
+        }
+        Ok((located, name))
+    }
+
+    /// Creates or truncates a confined regular file. Returns `(file, existed)`.
+    pub fn write_file(&self, relative: &str) -> io::Result<(File, bool)> {
+        let (parent, name) = self.locate_parent(relative)?;
+        let target = parent.path.join(name);
+        let existed = match fs::symlink_metadata(&target) {
+            Ok(meta) => {
+                if !visible(&meta) || !meta.is_file() {
+                    return Err(denied());
+                }
+                true
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err),
+        };
+        #[cfg(windows)]
+        let file = windows::open_write_checked(&target)?;
+        #[cfg(not(windows))]
+        let file = {
+            let file = File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .open(&target)?;
+            if target.canonicalize()? != target {
+                return Err(denied());
+            }
+            let meta = file.metadata()?;
+            if !visible(&meta) || !meta.is_file() {
+                return Err(denied());
+            }
+            file.set_len(0)?;
+            file
+        };
+        Ok((file, existed))
+    }
+
+    /// Creates a new confined regular file without overwriting an existing entry,
+    /// appending `" (n)"` to the stem when needed. Returns `(final_name, file)`.
+    pub fn create_unique_file(
+        &self,
+        parent_rel: &str,
+        desired: &str,
+    ) -> io::Result<(String, File)> {
+        if self.is_bundle() {
+            return Err(denied());
+        }
+        let base_name = desired.trim();
+        if base_name.starts_with('.') || !valid_name(base_name) {
+            return Err(denied());
+        }
+        let parent = self.locate(parent_rel)?;
+        if !parent.metadata.is_dir()
+            || (!parent_rel.is_empty() && parent_rel.split('/').count() >= MAX_DEPTH)
+        {
+            return Err(denied());
+        }
+        let (stem, ext) = match base_name.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s, Some(e)),
+            _ => (base_name, None),
+        };
+        for attempt in 0u32..1000 {
+            let candidate = if attempt == 0 {
+                base_name.to_owned()
+            } else if let Some(ext) = ext {
+                format!("{stem} ({attempt}).{ext}")
+            } else {
+                format!("{stem} ({attempt})")
+            };
+            if !valid_name(&candidate) {
+                return Err(denied());
+            }
+            let target = parent.path.join(&candidate);
+            if fs::symlink_metadata(&target).is_ok() {
+                continue;
+            }
+            let rel = if parent_rel.is_empty() {
+                candidate.clone()
+            } else {
+                format!("{parent_rel}/{candidate}")
+            };
+            let (file, existed) = self.write_file(&rel)?;
+            if !existed {
+                return Ok((candidate, file));
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "Too many files with that name",
+        ))
+    }
+
+    pub fn create_dir(&self, relative: &str) -> io::Result<()> {
+        let (parent, name) = self.locate_parent(relative)?;
+        let target = parent.path.join(name);
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Item already exists",
+            ));
+        }
+        fs::create_dir(&target)
+    }
+
+    pub fn remove(&self, relative: &str) -> io::Result<()> {
+        let (parent, name) = self.locate_parent(relative)?;
+        let target = parent.path.join(name);
+        let meta = fs::symlink_metadata(&target)?;
+        if !visible(&meta) {
+            return Err(denied());
+        }
+        if meta.is_dir() {
+            remove_dir_confined(&target, 0)
+        } else {
+            fs::remove_file(&target)
+        }
+    }
+}
+
+fn remove_dir_confined(dir: &Path, depth: usize) -> io::Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(denied());
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if !visible(&meta) {
+            return Err(denied());
+        }
+        if meta.is_dir() {
+            remove_dir_confined(&path, depth + 1)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+    fs::remove_dir(dir)
 }

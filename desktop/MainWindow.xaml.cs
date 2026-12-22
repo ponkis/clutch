@@ -1,40 +1,287 @@
+using Microsoft.UI;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI;
+using Windows.UI.Core;
+using Windows.UI.ViewManagement;
 
 namespace Clutch;
 
 public sealed partial class MainWindow : Window
 {
+    private const int FixedWidthDip = 620;
+    private const int FixedHeightDip = 680;
+    private const nuint SubclassId = 0x434C5443; // 'CLTC'
+    private const uint WM_GETMINMAXINFO = 0x0024;
+    private const uint WM_NCLBUTTONDBLCLK = 0x00A3;
+    private const uint WM_SYSCOMMAND = 0x0112;
+    private const nuint SC_MAXIMIZE = 0xF030;
+    private const int GWL_STYLE = -16;
+    private const nint WS_MAXIMIZEBOX = 0x00010000;
+    private const nint WS_THICKFRAME = 0x00040000;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    private static readonly string[] CustomAccentColorKeys =
+    [
+        "SystemAccentColor",
+        "SystemAccentColorLight1",
+        "SystemAccentColorLight2",
+        "SystemAccentColorLight3",
+        "SystemAccentColorDark1",
+        "SystemAccentColorDark2",
+        "SystemAccentColorDark3"
+    ];
+
+    private static readonly string[] CustomAccentThemeKeys =
+    [
+        "SystemAccentColor",
+        "SystemAccentColorLight1",
+        "SystemAccentColorLight2",
+        "SystemAccentColorLight3",
+        "SystemAccentColorDark1",
+        "SystemAccentColorDark2",
+        "SystemAccentColorDark3",
+        "AccentFillColorDefaultBrush",
+        "AccentFillColorSecondaryBrush",
+        "AccentFillColorTertiaryBrush",
+        "AccentFillColorSelectedTextBackgroundBrush",
+        "AccentAAFillColorDefaultBrush",
+        "AccentAAFillColorSecondaryBrush",
+        "AccentAAFillColorTertiaryBrush",
+        "AccentTextFillColorPrimaryBrush",
+        "AccentTextFillColorSecondaryBrush",
+        "AccentTextFillColorTertiaryBrush",
+        "TextOnAccentFillColorPrimaryBrush",
+        "TextOnAccentFillColorSecondaryBrush",
+        "TextOnAccentFillColorDefaultBrush",
+        "TextOnAccentFillColorSelectedTextBrush",
+        "TextOnAccentAAFillColorPrimaryBrush",
+        "TextOnAccentAAFillColorSecondaryBrush",
+        "SystemFillColorAttentionBrush",
+        "SystemControlHighlightAccentBrush",
+        "SystemControlForegroundAccentBrush",
+        "SystemControlBackgroundAccentBrush",
+        "SystemControlHyperlinkTextBrush",
+        "AccentButtonBackground",
+        "AccentButtonBackgroundPointerOver",
+        "AccentButtonBackgroundPressed",
+        "AccentButtonForeground",
+        "AccentButtonForegroundPointerOver",
+        "AccentButtonForegroundPressed",
+        "ToggleButtonBackgroundChecked",
+        "ToggleButtonBackgroundCheckedPointerOver",
+        "ToggleButtonBackgroundCheckedPressed",
+        "ToggleButtonForegroundChecked",
+        "ToggleButtonForegroundCheckedPointerOver",
+        "ToggleButtonForegroundCheckedPressed",
+        "HyperlinkButtonForeground",
+        "HyperlinkButtonForegroundPointerOver",
+        "HyperlinkButtonForegroundPressed",
+        "ToggleSwitchFillOn",
+        "ToggleSwitchFillOnPointerOver",
+        "ToggleSwitchFillOnPressed",
+        "ToggleSwitchStrokeOn",
+        "ToggleSwitchStrokeOnPointerOver",
+        "ToggleSwitchStrokeOnPressed",
+        "ToggleSwitchKnobFillOn",
+        "ToggleSwitchKnobFillOnPointerOver",
+        "ToggleSwitchKnobFillOnPressed",
+        "ComboBoxItemPillFillBrush",
+        "ListViewItemSelectionIndicatorBrush",
+        "ListViewItemSelectionIndicatorPointerOverBrush",
+        "ListViewItemSelectionIndicatorPressedBrush",
+        "ProgressBarForeground",
+        "ProgressBarForegroundThemeBrush",
+        "ProgressRingForegroundThemeBrush",
+        "CheckBoxCheckBackgroundFillChecked",
+        "CheckBoxCheckBackgroundFillCheckedPointerOver",
+        "CheckBoxCheckBackgroundFillCheckedPressed",
+        "CheckBoxCheckBackgroundStrokeChecked",
+        "CheckBoxCheckBackgroundStrokeCheckedPointerOver",
+        "CheckBoxCheckBackgroundStrokeCheckedPressed",
+        "CheckBoxCheckGlyphForegroundChecked",
+        "CheckBoxCheckGlyphForegroundCheckedPointerOver",
+        "CheckBoxCheckGlyphForegroundCheckedPressed",
+        "RadioButtonOuterEllipseCheckedFill",
+        "RadioButtonOuterEllipseCheckedFillPointerOver",
+        "RadioButtonOuterEllipseCheckedFillPressed",
+        "RadioButtonOuterEllipseCheckedStroke",
+        "RadioButtonOuterEllipseCheckedStrokePointerOver",
+        "RadioButtonOuterEllipseCheckedStrokePressed",
+        "RadioButtonCheckGlyphFill",
+        "RadioButtonCheckGlyphFillPointerOver",
+        "RadioButtonCheckGlyphFillPressed",
+        "TextControlBorderBrushFocused",
+        "TextControlElevationBorderFocusedBrush",
+        "TextControlSelectionHighlightColor",
+        "CalendarViewFocusBorderBrush",
+        "CalendarViewSelectedBorderBrush",
+        "CalendarViewSelectedHoverBorderBrush",
+        "CalendarViewSelectedPressedBorderBrush",
+        "CalendarViewSelectedForeground",
+        "CalendarViewSelectedHoverForeground",
+        "CalendarViewSelectedPressedForeground",
+        "CalendarViewTodayBackground",
+        "CalendarViewTodayHoverBackground",
+        "CalendarViewTodayPressedBackground",
+        "CalendarViewTodayForeground",
+        "CalendarViewTodaySelectedInnerBorderBrush",
+        "TimePickerFlyoutPresenterHighlightFill",
+        "TimePickerFlyoutPresenterHighlightForegroundColor",
+        "DatePickerFlyoutPresenterHighlightFill",
+        "DatePickerFlyoutPresenterHighlightForegroundColor",
+        "SliderThumbBackground",
+        "SliderThumbBackgroundPointerOver",
+        "SliderThumbBackgroundPressed",
+        "SliderTrackValueFill",
+        "SliderTrackValueFillPointerOver",
+        "SliderTrackValueFillPressed",
+        "InfoBarInformationalSeverityIconBackground",
+        "InfoBarHyperlinkButtonForeground"
+    ];
+
+    private delegate nint SubclassProc(nint hwnd, uint msg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize;
+    }
+
     private readonly HostClient host = new();
+    private readonly UISettings uiSettings = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(4) };
-    private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer localSendTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(3.2) };
+    private readonly Dictionary<string, string[]> tempFilesByShare = new();
     private readonly nint hwnd;
-    private Preferences settings = Preferences.Read();
+    private readonly SubclassProc subclassDelegate;
+    private Preferences settings;
     private Share[] live = [];
     private Share? selected;
-    private bool exiting, asking, refreshing, busy, initialized;
+    private string[]? pendingTempFiles;
+    private string? sessionDeviceName;
+    private Color accentColor;
+    private uint lastDpi;
+    private int lockedWidthPx, lockedHeightPx;
+    private bool exiting, asking, refreshing, busy, initialized, dropActive, heroElevated, applyingAppearance;
+
+    private bool AnimationsEnabled => settings.Animations;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint newLong);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("comctl32.dll")]
+    private static extern bool SetWindowSubclass(nint hwnd, SubclassProc proc, nuint id, nuint refData);
+    [DllImport("comctl32.dll")]
+    private static extern bool RemoveWindowSubclass(nint hwnd, SubclassProc proc, nuint id);
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hwnd, uint msg, nuint wParam, nint lParam);
 
-    public MainWindow()
+    internal MainWindow(Preferences? initialPreferences = null)
     {
+        settings = (initialPreferences ?? Preferences.Read()).Normalized();
+        if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var bootRgb))
+            WriteAccentOverridesToDictionary(Application.Current.Resources, AccentPalette.ComputeRamp(bootRgb));
         InitializeComponent();
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleStrip);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico"));
+        Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), false);
+
+        // Hard-lock window size and disable maximize (including titlebar double-click, Win+Up, and Snap).
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsResizable = false;
+            presenter.IsMaximizable = false;
+        }
+        nint style = GetWindowLongPtr(hwnd, GWL_STYLE);
+        SetWindowLongPtr(hwnd, GWL_STYLE, style & ~(WS_MAXIMIZEBOX | WS_THICKFRAME));
+        SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
+        subclassDelegate = HandleWindowMessage;
+        SetWindowSubclass(hwnd, subclassDelegate, SubclassId, 0);
+
+        Notice.Shadow = new ThemeShadow();
+        Notice.Translation = new Vector3(0, 0, 32);
+        Notice.Closed += (_, _) => NoticeHost.Visibility = Visibility.Collapsed;
+        ExplorerMenu.DeduplicateLegacyIfModernActive();
+
+        // Enable GPU compositor Translation animations on animated surfaces.
+        foreach (UIElement el in new UIElement[] { Home, SettingsView, Form, Result, BrowserPanel, LocalSendPanel, NoticeHost, IllusGroup, IllusPapers, DropButtons })
+            ElementCompositionPreview.SetIsTranslationEnabled(el, true);
+        ElementCompositionPreview.GetElementVisual(HeroScrollDivider).Opacity = 0f;
+
+        ApplyFixedWindowSize(center: true);
+        ApplyAnimationsSetting();
+        ApplyLocalizationStatic();
+        ApplyAppearance(refreshThemeResources: false);
+
+        uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!applyingAppearance)
+                ApplyAppearance(refreshThemeResources: false);
+        });
+        Root.Loaded += (_, _) => ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+        Root.ActualThemeChanged += (_, _) =>
+        {
+            if (!applyingAppearance)
+                ApplyAppearance(refreshThemeResources: false);
+        };
+        AppWindow.Changed += (_, args) =>
+        {
+            if (args.DidPositionChange && GetDpiForWindow(hwnd) != lastDpi)
+                ApplyFixedWindowSize(center: false);
+        };
         AppWindow.Closing += OnClosing;
-        Closed += (_, _) => { timer.Stop(); dismiss.Stop(); host.Dispose(); };
-        dismiss.Tick += (_, _) => { Notice.IsOpen = false; dismiss.Stop(); };
+        Closed += (_, _) =>
+        {
+            RemoveWindowSubclass(hwnd, subclassDelegate, SubclassId);
+            timer.Stop();
+            localSendTimer.Stop();
+            dismiss.Stop();
+            CleanupAllTempFiles();
+            host.Dispose();
+        };
+        localSendTimer.Tick += async (_, _) => await PollLocalSendAsync(refresh: false);
+        dismiss.Tick += (_, _) =>
+        {
+            Notice.IsOpen = false;
+            NoticeHost.Visibility = Visibility.Collapsed;
+            dismiss.Stop();
+        };
         timer.Tick += async (_, _) =>
         {
             if (refreshing || busy || exiting || asking) return;
@@ -45,15 +292,508 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    internal async void Present(string? path)
+    private nint HandleWindowMessage(nint window, uint msg, nuint wParam, nint lParam, nuint id, nuint refData)
+    {
+        if (msg == WM_NCLBUTTONDBLCLK)
+            return 0;
+        if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_MAXIMIZE)
+            return 0;
+        if (msg == WM_GETMINMAXINFO && lParam != 0 && lockedWidthPx > 0 && lockedHeightPx > 0)
+        {
+            var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            mmi.ptMinTrackSize.X = mmi.ptMaxTrackSize.X = lockedWidthPx;
+            mmi.ptMinTrackSize.Y = mmi.ptMaxTrackSize.Y = lockedHeightPx;
+            Marshal.StructureToPtr(mmi, lParam, false);
+            return 0;
+        }
+        return DefSubclassProc(window, msg, wParam, lParam);
+    }
+
+    private void ApplyFixedWindowSize(bool center)
+    {
+        uint dpi = GetDpiForWindow(hwnd);
+        if (dpi == 0) dpi = 96;
+        lastDpi = dpi;
+        double scale = dpi / 96.0;
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        int w = Math.Min((int)Math.Round(FixedWidthDip * scale), area.Width);
+        int h = Math.Min((int)Math.Round(FixedHeightDip * scale), area.Height);
+        lockedWidthPx = w;
+        lockedHeightPx = h;
+        int x = center ? area.X + (area.Width - w) / 2 : AppWindow.Position.X;
+        int y = center ? area.Y + (area.Height - h) / 2 : AppWindow.Position.Y;
+        AppWindow.MoveAndResize(new RectInt32(
+            Math.Clamp(x, area.X, area.X + area.Width - w),
+            Math.Clamp(y, area.Y, area.Y + area.Height - h), w, h));
+    }
+
+    private ElementTheme ResolveRequestedTheme() => settings.Theme switch
+    {
+        "dark" => ElementTheme.Dark,
+        "light" => ElementTheme.Light,
+        _ => ElementTheme.Default
+    };
+
+    private bool ResolveIsLightTheme()
+    {
+        if (settings.Theme == "light") return true;
+        if (settings.Theme == "dark") return false;
+        if (Root.ActualTheme == ElementTheme.Light) return true;
+        if (Root.ActualTheme == ElementTheme.Dark) return false;
+        var bg = uiSettings.GetColorValue(UIColorType.Background);
+        return bg.R > 128;
+    }
+
+    private void ApplyTitleBarColors(bool isLight)
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
+        var bar = AppWindow.TitleBar;
+        bar.ButtonBackgroundColor = Colors.Transparent;
+        bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        if (isLight)
+        {
+            bar.ButtonForegroundColor = Color.FromArgb(255, 25, 25, 25);
+            bar.ButtonHoverForegroundColor = Colors.Black;
+            bar.ButtonHoverBackgroundColor = Color.FromArgb(0x14, 0, 0, 0);
+            bar.ButtonPressedForegroundColor = Colors.Black;
+            bar.ButtonPressedBackgroundColor = Color.FromArgb(0x22, 0, 0, 0);
+            bar.ButtonInactiveForegroundColor = Color.FromArgb(0x66, 25, 25, 25);
+        }
+        else
+        {
+            bar.ButtonForegroundColor = Colors.White;
+            bar.ButtonHoverForegroundColor = Colors.White;
+            bar.ButtonHoverBackgroundColor = Color.FromArgb(0x18, 255, 255, 255);
+            bar.ButtonPressedForegroundColor = Colors.White;
+            bar.ButtonPressedBackgroundColor = Color.FromArgb(0x28, 255, 255, 255);
+            bar.ButtonInactiveForegroundColor = Color.FromArgb(0x66, 255, 255, 255);
+        }
+    }
+
+    private void ApplyAppearance(bool refreshThemeResources)
+    {
+        if (applyingAppearance) return;
+        applyingAppearance = true;
+        try
+        {
+            ElementTheme targetTheme = ResolveRequestedTheme();
+            bool isLight = ResolveIsLightTheme();
+            ApplyTitleBarColors(isLight);
+
+            AccentRamp ramp;
+            if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var customRgb))
+            {
+                ramp = AccentPalette.ComputeRamp(customRgb);
+                ApplyCustomAccentResources(ramp);
+            }
+            else
+            {
+                ClearCustomAccentResources();
+                ramp = ReadSystemAccentRamp();
+            }
+
+            if (refreshThemeResources && Root.IsLoaded)
+            {
+                Root.RequestedTheme = isLight ? ElementTheme.Dark : ElementTheme.Light;
+                Root.RequestedTheme = targetTheme;
+            }
+            else if (Root.RequestedTheme != targetTheme)
+            {
+                Root.RequestedTheme = targetTheme;
+            }
+
+            ApplyIllustrationTint(ramp, isLight);
+        }
+        finally
+        {
+            applyingAppearance = false;
+        }
+    }
+
+    private AccentRamp ReadSystemAccentRamp() => new(
+        ToRgb(uiSettings.GetColorValue(UIColorType.Accent)),
+        ToRgb(uiSettings.GetColorValue(UIColorType.AccentLight1)),
+        ToRgb(uiSettings.GetColorValue(UIColorType.AccentLight2)),
+        ToRgb(uiSettings.GetColorValue(UIColorType.AccentLight3)),
+        ToRgb(uiSettings.GetColorValue(UIColorType.AccentDark1)),
+        ToRgb(uiSettings.GetColorValue(UIColorType.AccentDark2)),
+        ToRgb(uiSettings.GetColorValue(UIColorType.AccentDark3)));
+
+    private void ApplyCustomAccentResources(AccentRamp ramp)
+    {
+        WriteAccentOverridesToDictionary(Application.Current.Resources, ramp);
+        WriteAccentOverridesToDictionary(Root.Resources, ramp);
+    }
+
+    private static ResourceDictionary GetOrCreateThemeDictionary(ResourceDictionary owner, string key)
+    {
+        if (owner.ThemeDictionaries.TryGetValue(key, out var existing) && existing is ResourceDictionary dict)
+            return dict;
+        var created = new ResourceDictionary();
+        owner.ThemeDictionaries[key] = created;
+        return created;
+    }
+
+    private static void WriteAccentOverridesToDictionary(ResourceDictionary owner, AccentRamp ramp)
+    {
+        Color baseColor = ToWinColor(ramp.Base);
+        Color l1 = ToWinColor(ramp.Light1);
+        Color l2 = ToWinColor(ramp.Light2);
+        Color l3 = ToWinColor(ramp.Light3);
+        Color d1 = ToWinColor(ramp.Dark1);
+        Color d2 = ToWinColor(ramp.Dark2);
+        Color d3 = ToWinColor(ramp.Dark3);
+
+        owner["SystemAccentColor"] = baseColor;
+        owner["SystemAccentColorLight1"] = l1;
+        owner["SystemAccentColorLight2"] = l2;
+        owner["SystemAccentColorLight3"] = l3;
+        owner["SystemAccentColorDark1"] = d1;
+        owner["SystemAccentColorDark2"] = d2;
+        owner["SystemAccentColorDark3"] = d3;
+
+        PopulateAccentThemeDictionary(GetOrCreateThemeDictionary(owner, "Default"), ramp, isLight: false);
+        PopulateAccentThemeDictionary(GetOrCreateThemeDictionary(owner, "Light"), ramp, isLight: true);
+    }
+
+    private static void PopulateAccentThemeDictionary(ResourceDictionary dict, AccentRamp ramp, bool isLight)
+    {
+        Color baseColor = ToWinColor(ramp.Base);
+        Color l1 = ToWinColor(ramp.Light1);
+        Color l2 = ToWinColor(ramp.Light2);
+        Color l3 = ToWinColor(ramp.Light3);
+        Color d1 = ToWinColor(ramp.Dark1);
+        Color d2 = ToWinColor(ramp.Dark2);
+        Color d3 = ToWinColor(ramp.Dark3);
+
+        Color fill = ToWinColor(ramp.FillForTheme(isLight));
+        Color fillHover = WithAlpha(fill, 0xE6);
+        Color fillPressed = WithAlpha(fill, 0xCC);
+        Color textOnAccent = ToWinColor(ramp.TextOnFill(isLight));
+        Color textOnAccentSecondary = WithAlpha(textOnAccent, 0xB3);
+        Color accentText = ToWinColor(ramp.TextAccentForTheme(isLight));
+        Color accentTextPressed = fill;
+
+        dict["SystemAccentColor"] = baseColor;
+        dict["SystemAccentColorLight1"] = l1;
+        dict["SystemAccentColorLight2"] = l2;
+        dict["SystemAccentColorLight3"] = l3;
+        dict["SystemAccentColorDark1"] = d1;
+        dict["SystemAccentColorDark2"] = d2;
+        dict["SystemAccentColorDark3"] = d3;
+
+        dict["AccentFillColorDefaultBrush"] = new SolidColorBrush(fill);
+        dict["AccentFillColorSecondaryBrush"] = new SolidColorBrush(fillHover);
+        dict["AccentFillColorTertiaryBrush"] = new SolidColorBrush(fillPressed);
+        dict["AccentFillColorSelectedTextBackgroundBrush"] = new SolidColorBrush(baseColor);
+        dict["AccentAAFillColorDefaultBrush"] = new SolidColorBrush(fill);
+        dict["AccentAAFillColorSecondaryBrush"] = new SolidColorBrush(fillHover);
+        dict["AccentAAFillColorTertiaryBrush"] = new SolidColorBrush(fillPressed);
+
+        dict["AccentTextFillColorPrimaryBrush"] = new SolidColorBrush(accentText);
+        dict["AccentTextFillColorSecondaryBrush"] = new SolidColorBrush(accentText);
+        dict["AccentTextFillColorTertiaryBrush"] = new SolidColorBrush(accentTextPressed);
+
+        dict["TextOnAccentFillColorPrimaryBrush"] = new SolidColorBrush(textOnAccent);
+        dict["TextOnAccentFillColorSecondaryBrush"] = new SolidColorBrush(textOnAccentSecondary);
+        dict["TextOnAccentFillColorDefaultBrush"] = new SolidColorBrush(textOnAccent);
+        dict["TextOnAccentFillColorSelectedTextBrush"] = new SolidColorBrush(ToWinColor(AccentPalette.ContrastingForeground(ramp.Base)));
+        dict["TextOnAccentAAFillColorPrimaryBrush"] = new SolidColorBrush(textOnAccent);
+        dict["TextOnAccentAAFillColorSecondaryBrush"] = new SolidColorBrush(textOnAccentSecondary);
+
+        dict["SystemFillColorAttentionBrush"] = new SolidColorBrush(fill);
+        dict["SystemControlHighlightAccentBrush"] = new SolidColorBrush(fill);
+        dict["SystemControlForegroundAccentBrush"] = new SolidColorBrush(accentText);
+        dict["SystemControlBackgroundAccentBrush"] = new SolidColorBrush(fill);
+        dict["SystemControlHyperlinkTextBrush"] = new SolidColorBrush(accentText);
+
+        dict["AccentButtonBackground"] = new SolidColorBrush(fill);
+        dict["AccentButtonBackgroundPointerOver"] = new SolidColorBrush(fillHover);
+        dict["AccentButtonBackgroundPressed"] = new SolidColorBrush(fillPressed);
+        dict["AccentButtonForeground"] = new SolidColorBrush(textOnAccent);
+        dict["AccentButtonForegroundPointerOver"] = new SolidColorBrush(textOnAccent);
+        dict["AccentButtonForegroundPressed"] = new SolidColorBrush(textOnAccentSecondary);
+
+        dict["ToggleButtonBackgroundChecked"] = new SolidColorBrush(fill);
+        dict["ToggleButtonBackgroundCheckedPointerOver"] = new SolidColorBrush(fillHover);
+        dict["ToggleButtonBackgroundCheckedPressed"] = new SolidColorBrush(fillPressed);
+        dict["ToggleButtonForegroundChecked"] = new SolidColorBrush(textOnAccent);
+        dict["ToggleButtonForegroundCheckedPointerOver"] = new SolidColorBrush(textOnAccent);
+        dict["ToggleButtonForegroundCheckedPressed"] = new SolidColorBrush(textOnAccentSecondary);
+
+        dict["HyperlinkButtonForeground"] = new SolidColorBrush(accentText);
+        dict["HyperlinkButtonForegroundPointerOver"] = new SolidColorBrush(accentText);
+        dict["HyperlinkButtonForegroundPressed"] = new SolidColorBrush(accentTextPressed);
+
+        dict["ToggleSwitchFillOn"] = new SolidColorBrush(fill);
+        dict["ToggleSwitchFillOnPointerOver"] = new SolidColorBrush(fillHover);
+        dict["ToggleSwitchFillOnPressed"] = new SolidColorBrush(fillPressed);
+        dict["ToggleSwitchStrokeOn"] = new SolidColorBrush(fill);
+        dict["ToggleSwitchStrokeOnPointerOver"] = new SolidColorBrush(fillHover);
+        dict["ToggleSwitchStrokeOnPressed"] = new SolidColorBrush(fillPressed);
+        dict["ToggleSwitchKnobFillOn"] = new SolidColorBrush(textOnAccent);
+        dict["ToggleSwitchKnobFillOnPointerOver"] = new SolidColorBrush(textOnAccent);
+        dict["ToggleSwitchKnobFillOnPressed"] = new SolidColorBrush(textOnAccent);
+
+        dict["ComboBoxItemPillFillBrush"] = new SolidColorBrush(fill);
+        dict["ListViewItemSelectionIndicatorBrush"] = new SolidColorBrush(fill);
+        dict["ListViewItemSelectionIndicatorPointerOverBrush"] = new SolidColorBrush(fillHover);
+        dict["ListViewItemSelectionIndicatorPressedBrush"] = new SolidColorBrush(fillPressed);
+
+        dict["ProgressBarForeground"] = new SolidColorBrush(fill);
+        dict["ProgressBarForegroundThemeBrush"] = new SolidColorBrush(fill);
+        dict["ProgressRingForegroundThemeBrush"] = new SolidColorBrush(fill);
+
+        dict["CheckBoxCheckBackgroundFillChecked"] = new SolidColorBrush(fill);
+        dict["CheckBoxCheckBackgroundFillCheckedPointerOver"] = new SolidColorBrush(fillHover);
+        dict["CheckBoxCheckBackgroundFillCheckedPressed"] = new SolidColorBrush(fillPressed);
+        dict["CheckBoxCheckBackgroundStrokeChecked"] = new SolidColorBrush(fill);
+        dict["CheckBoxCheckBackgroundStrokeCheckedPointerOver"] = new SolidColorBrush(fillHover);
+        dict["CheckBoxCheckBackgroundStrokeCheckedPressed"] = new SolidColorBrush(fillPressed);
+        dict["CheckBoxCheckGlyphForegroundChecked"] = new SolidColorBrush(textOnAccent);
+        dict["CheckBoxCheckGlyphForegroundCheckedPointerOver"] = new SolidColorBrush(textOnAccent);
+        dict["CheckBoxCheckGlyphForegroundCheckedPressed"] = new SolidColorBrush(textOnAccent);
+
+        dict["RadioButtonOuterEllipseCheckedFill"] = new SolidColorBrush(fill);
+        dict["RadioButtonOuterEllipseCheckedFillPointerOver"] = new SolidColorBrush(fillHover);
+        dict["RadioButtonOuterEllipseCheckedFillPressed"] = new SolidColorBrush(fillPressed);
+        dict["RadioButtonOuterEllipseCheckedStroke"] = new SolidColorBrush(fill);
+        dict["RadioButtonOuterEllipseCheckedStrokePointerOver"] = new SolidColorBrush(fillHover);
+        dict["RadioButtonOuterEllipseCheckedStrokePressed"] = new SolidColorBrush(fillPressed);
+        dict["RadioButtonCheckGlyphFill"] = new SolidColorBrush(textOnAccent);
+        dict["RadioButtonCheckGlyphFillPointerOver"] = new SolidColorBrush(textOnAccent);
+        dict["RadioButtonCheckGlyphFillPressed"] = new SolidColorBrush(textOnAccent);
+
+        dict["TextControlElevationBorderFocusedBrush"] = CreateFocusedBorderBrush(fill, isLight);
+        dict["TextControlBorderBrushFocused"] = CreateFocusedBorderBrush(fill, isLight);
+        dict["TextControlSelectionHighlightColor"] = new SolidColorBrush(baseColor);
+
+        dict["CalendarViewFocusBorderBrush"] = new SolidColorBrush(fillHover);
+        dict["CalendarViewSelectedBorderBrush"] = new SolidColorBrush(fill);
+        dict["CalendarViewSelectedHoverBorderBrush"] = new SolidColorBrush(fillHover);
+        dict["CalendarViewSelectedPressedBorderBrush"] = new SolidColorBrush(fillPressed);
+        dict["CalendarViewSelectedForeground"] = new SolidColorBrush(accentText);
+        dict["CalendarViewSelectedHoverForeground"] = new SolidColorBrush(accentText);
+        dict["CalendarViewSelectedPressedForeground"] = new SolidColorBrush(accentTextPressed);
+        dict["CalendarViewTodayBackground"] = new SolidColorBrush(fill);
+        dict["CalendarViewTodayHoverBackground"] = new SolidColorBrush(fillHover);
+        dict["CalendarViewTodayPressedBackground"] = new SolidColorBrush(fillPressed);
+        dict["CalendarViewTodayForeground"] = new SolidColorBrush(textOnAccent);
+        dict["CalendarViewTodaySelectedInnerBorderBrush"] = new SolidColorBrush(textOnAccent);
+
+        dict["TimePickerFlyoutPresenterHighlightFill"] = new SolidColorBrush(fill);
+        dict["TimePickerFlyoutPresenterHighlightForegroundColor"] = new SolidColorBrush(textOnAccent);
+        dict["DatePickerFlyoutPresenterHighlightFill"] = new SolidColorBrush(fill);
+        dict["DatePickerFlyoutPresenterHighlightForegroundColor"] = new SolidColorBrush(textOnAccent);
+
+        dict["SliderThumbBackground"] = new SolidColorBrush(fill);
+        dict["SliderThumbBackgroundPointerOver"] = new SolidColorBrush(fillHover);
+        dict["SliderThumbBackgroundPressed"] = new SolidColorBrush(fillPressed);
+        dict["SliderTrackValueFill"] = new SolidColorBrush(fill);
+        dict["SliderTrackValueFillPointerOver"] = new SolidColorBrush(fillHover);
+        dict["SliderTrackValueFillPressed"] = new SolidColorBrush(fillPressed);
+
+        dict["InfoBarInformationalSeverityIconBackground"] = new SolidColorBrush(fill);
+        dict["InfoBarHyperlinkButtonForeground"] = new SolidColorBrush(accentText);
+    }
+
+    private static LinearGradientBrush CreateFocusedBorderBrush(Color accent, bool isLight)
+    {
+        var brush = new LinearGradientBrush
+        {
+            MappingMode = BrushMappingMode.Absolute,
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 2),
+            RelativeTransform = new ScaleTransform { ScaleY = -1, CenterY = 0.5 }
+        };
+        Color stroke = isLight ? Color.FromArgb(0x0F, 0, 0, 0) : Color.FromArgb(0x12, 255, 255, 255);
+        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = accent });
+        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = stroke });
+        return brush;
+    }
+
+    private void ClearCustomAccentResources()
+    {
+        ClearAccentOverridesFromDictionary(Application.Current.Resources);
+        ClearAccentOverridesFromDictionary(Root.Resources);
+    }
+
+    private static void ClearAccentOverridesFromDictionary(ResourceDictionary owner)
+    {
+        foreach (string key in CustomAccentColorKeys)
+            owner.Remove(key);
+        foreach (string themeKey in new[] { "Default", "Light" })
+        {
+            if (owner.ThemeDictionaries.TryGetValue(themeKey, out var obj) && obj is ResourceDictionary dict)
+            {
+                foreach (string key in CustomAccentThemeKeys)
+                    dict.Remove(key);
+            }
+        }
+    }
+
+    private void ApplyIllustrationTint(AccentRamp ramp, bool isLight)
+    {
+        Color accent = ToWinColor(ramp.Base);
+        Color light1 = ToWinColor(ramp.Light1);
+        Color light2 = ToWinColor(ramp.Light2);
+        Color light3 = ToWinColor(ramp.Light3);
+        Color dark1 = ToWinColor(ramp.Dark1);
+        accentColor = accent;
+
+        DropZoneGrad0.Color = WithAlpha(dark1, 0x2A);
+        DropZoneGrad1.Color = WithAlpha(accent, 0x15);
+        DropZoneGrad2.Color = WithAlpha(light2, 0x26);
+        if (dropActive)
+            DropZone.BorderBrush = new SolidColorBrush(accentColor);
+
+        IllusDot1.Stroke = new SolidColorBrush(light1);
+        IllusPlus.Stroke = new SolidColorBrush(light1);
+        IllusDot2.Fill = new SolidColorBrush(light2);
+        IllusFolderBack.Fill = new SolidColorBrush(dark1);
+        IllusBackPage.Fill = new SolidColorBrush(Blend(light2, Colors.White, 0.25));
+        IllusFrontPage.Fill = new SolidColorBrush(Blend(Colors.White, light3, 0.14));
+        IllusCorner.Fill = new SolidColorBrush(Blend(light2, Colors.White, 0.15));
+        IllusLines.Stroke = new SolidColorBrush(light1);
+        IllusFolderFront0.Color = light1;
+        IllusFolderFront1.Color = accent;
+
+        IllusArrow.Stroke = new SolidColorBrush(ToWinColor(AccentPalette.ContrastingForeground(ramp.Base)));
+
+        ResultIconBadge.Background = new SolidColorBrush(WithAlpha(accent, 0x26));
+        ResultItemIcon.Foreground = new SolidColorBrush(isLight ? dark1 : light2);
+        HeroStatusDot.Fill = new SolidColorBrush(isLight ? dark1 : light2);
+    }
+
+    private static RgbColor ToRgb(Color c) => new(c.R, c.G, c.B);
+    private static Color ToWinColor(RgbColor c) => Color.FromArgb(255, c.R, c.G, c.B);
+    private static Color WithAlpha(Color color, byte alpha) =>
+        Color.FromArgb(alpha, color.R, color.G, color.B);
+
+    private static Color Blend(Color a, Color b, double t) => Color.FromArgb(
+        255,
+        (byte)Math.Round(a.R + (b.R - a.R) * t),
+        (byte)Math.Round(a.G + (b.G - a.G) * t),
+        (byte)Math.Round(a.B + (b.B - a.B) * t));
+
+    private void ApplyAnimationsSetting()
+    {
+        if (AnimationsEnabled)
+            Links.ChildrenTransitions = [new RepositionThemeTransition()];
+        else
+            Links.ChildrenTransitions = [];
+    }
+
+    private ContentDialog CreateDialog(string title, object content, string primaryButtonText, string closeButtonText, string? secondaryButtonText = null)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = content,
+            PrimaryButtonText = primaryButtonText,
+            CloseButtonText = closeButtonText,
+            XamlRoot = Root.XamlRoot,
+            RequestedTheme = ResolveRequestedTheme(),
+            DefaultButton = ContentDialogButton.Primary
+        };
+        if (secondaryButtonText != null)
+            dialog.SecondaryButtonText = secondaryButtonText;
+        return dialog;
+    }
+
+    private void ApplyLocalizationStatic()
+    {
+        ToolTipService.SetToolTip(HeroBack, Loc.Get("Back"));
+        AutomationProperties.SetName(HeroBack, Loc.Get("Back"));
+        HeroSettingsBtnText.Text = Loc.Get("Settings");
+
+        DropTitle.Text = dropActive ? Loc.Get("DropActiveTitle") : Loc.Get("DropTitle");
+        DropSubtitle.Text = dropActive ? Loc.Get("DropActiveSubtitle") : Loc.Get("DropSubtitle");
+        BtnFilesText.Text = Loc.Get("Files");
+        BtnFolderText.Text = Loc.Get("Folder");
+        BtnDriveText.Text = Loc.Get("Drive");
+        ToolTipService.SetToolTip(BtnPath, Loc.Get("EnterLocalPath"));
+        AutomationProperties.SetName(BtnPath, Loc.Get("EnterLocalPath"));
+
+        StopAllText.Text = Loc.Get("StopAll");
+        EmptyTitle.Text = Loc.Get("NoActiveLinks");
+        EmptyHint.Text = Loc.Get("NoActiveLinksHint");
+
+        ConnTitle.Text = Loc.Get("Connection");
+        ConnHint.Text = Loc.Get("ConnectionHint");
+        ExpiresTitle.Text = Loc.Get("ExpiresIn");
+        ExpiresHint.Text = Loc.Get("ExpiresInHint");
+        ExpiryDay.Header = Loc.Get("ExpirationDate");
+        ExpiryTime.Header = Loc.Get("LocalTime");
+        PermissionsTitle.Text = Loc.Get("Permissions");
+        int savedAccessIndex = Access.SelectedIndex;
+        Access.ItemsSource = GetPermissionLabels();
+        Access.SelectedIndex = savedAccessIndex < 0 ? 0 : savedAccessIndex;
+        UpdateAccessHint();
+
+        ProtectTitle.Text = Loc.Get("RequirePin");
+        ProtectSubtitle.Text = Loc.Get("RequirePinHint");
+        AutomationProperties.SetName(Protect, Loc.Get("RequirePin"));
+        ProtectState.Text = Protect.IsOn ? Loc.Get("On") : Loc.Get("Off");
+
+        LocalSendTitle.Text = Loc.Get("LocalSend");
+        LocalSendSubtitle.Text = Loc.Get("LocalSendHint");
+        AutomationProperties.SetName(LocalSend, Loc.Get("LocalSend"));
+        LocalSendState.Text = LocalSend.IsOn ? Loc.Get("On") : Loc.Get("Off");
+
+        ConfirmDriveLabel.Text = Loc.Get("ConfirmDriveText");
+        CautionTitleText.Text = Loc.Get("CautionTitle");
+        CautionBodyText.Text = Loc.Get("CautionBody");
+
+        TabBrowserText.Text = Loc.Get("Browser");
+        TabLocalSendText.Text = Loc.Get("LocalSend");
+        AutomationProperties.SetName(Code, Loc.Get("ScanQrAccessible"));
+        FieldShareLinkText.Text = Loc.Get("FieldShareLink");
+        CopyLinkBtnText.Text = Loc.Get("Copy");
+        FieldPinText.Text = Loc.Get("FieldPin");
+        ToolTipService.SetToolTip(RevealPinBtn, Loc.Get("TogglePinTooltip"));
+        AutomationProperties.SetName(RevealPinBtn, Loc.Get("TogglePinTooltip"));
+        ToolTipService.SetToolTip(CopyPinBtn, Loc.Get("CopyPinTooltip"));
+        AutomationProperties.SetName(CopyPinBtn, Loc.Get("CopyPinTooltip"));
+
+        FieldNearbyDevicesText.Text = Loc.Get("FieldNearbyDevices");
+        AddIpBtnText.Text = Loc.Get("AddIp");
+        RefreshBtnText.Text = Loc.Get("Refresh");
+        SearchingDevicesTitle.Text = Loc.Get("SearchingDevices");
+        SearchingDevicesSubtitle.Text = Loc.Get("SearchingDevicesHint");
+        LocalSendCancelBtn.Content = Loc.Get("Cancel");
+
+        CancelComposeBtn.Content = Loc.Get("Cancel");
+        Submit.Content = Loc.Get("CreateLink");
+        StopSharingBtnText.Text = Loc.Get("StopSharing");
+        ManageLinksBtnText.Text = Loc.Get("ManageLinks");
+    }
+
+    private void ApplyLocalizationLive()
+    {
+        ApplyLocalizationStatic();
+        if (Home.Visibility == Visibility.Visible)
+        {
+            SetHero([(Loc.Get("HeroShareNearby"), null)], showBack: false, showSettingsBtn: true);
+            UpdateHomeSettingsSummary();
+            RenderActiveLinksList();
+        }
+        else if (SettingsView.Visibility == Visibility.Visible)
+        {
+            RenderSettingsPage(animate: false, back: false);
+        }
+        _ = host.SyncLocaleAsync();
+    }
+
+    internal async void Present(string[]? paths)
     {
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         Activate();
         SetForegroundWindow(hwnd);
         if (asking || busy) return;
-        if (path == null) await Run(ShowHome);
-        else await Run(() => Configure(path, fromExplorer: true));
+        if (paths == null || paths.Length == 0) await Run(ShowHome);
+        else await Run(() => Configure(paths, fromExplorer: true));
     }
 
     private async Task Run(Func<Task> operation)
@@ -62,60 +802,275 @@ public sealed partial class MainWindow : Window
         busy = true;
         Pages.IsHitTestVisible = false;
         Notice.IsOpen = false;
+        NoticeHost.Visibility = Visibility.Collapsed;
         try { await operation(); }
         catch (Exception ex)
         {
-            if (!initialized) SetPage(Home, 620, 625);
+            if (!initialized) SetPage(Home, back: false);
             ShowError(ex);
         }
         finally { busy = false; Pages.IsHitTestVisible = true; }
     }
 
-    private void SetPage(FrameworkElement page, int width, int height)
+    private void SetHero(
+        IEnumerable<(string Label, Action? Click)> crumbs,
+        bool showBack,
+        bool showSettingsBtn = false,
+        string? statusText = null,
+        bool pinCompose = false,
+        bool pinResult = false)
     {
+        HeroBack.Visibility = When(showBack);
+        HeroSettingsBtn.Visibility = When(showSettingsBtn);
+        HeroStatusPill.Visibility = When(statusText != null);
+        if (statusText != null) HeroStatusText.Text = statusText;
+        HeroComposePin.Visibility = When(pinCompose);
+        HeroResultPin.Visibility = When(pinResult);
+
+        HeroTitleHost.Children.Clear();
+        int i = 0;
+        foreach (var (label, click) in crumbs)
+        {
+            if (i > 0)
+            {
+                HeroTitleHost.Children.Add(new FontIcon
+                {
+                    Glyph = "\uE76C",
+                    FontSize = 14,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    Style = (Style)Application.Current.Resources["SecondaryIcon"]
+                });
+            }
+            if (click != null)
+            {
+                HeroTitleHost.Children.Add(new BreadcrumbLink(label, click));
+            }
+            else
+            {
+                HeroTitleHost.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 26,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            i++;
+        }
+    }
+
+    private void SetFooter(FrameworkElement? activeFooter)
+    {
+        FooterCompose.Visibility = When(activeFooter == FooterCompose);
+        FooterResult.Visibility = When(activeFooter == FooterResult);
+        FooterBar.Visibility = When(activeFooter != null);
+    }
+
+    private void SetPage(FrameworkElement page, bool back = false)
+    {
+        bool wasDifferent = page.Visibility != Visibility.Visible;
         foreach (var child in Pages.Children)
             child.Visibility = child == page ? Visibility.Visible : Visibility.Collapsed;
+        SetFooter(page == Form ? FooterCompose : page == Result ? FooterResult : null);
         Scroll.ChangeView(null, 0, null, true);
+        SetHeroDivider(false);
         if (page != Result)
         {
+            localSendTimer.Stop();
             selected = null;
-            Link.Text = Pass.Text = "";
+            Link.Text = BrowserPin.Text = "";
+            LocalSendDevicesList.Children.Clear();
+            LocalSendTransferCard.Visibility = Visibility.Collapsed;
             Code.Source = null;
         }
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        double scale = GetDpiForWindow(hwnd) / 96.0;
-        int w = Math.Min((int)(width * scale), area.Width);
-        int h = Math.Min((int)(height * scale), area.Height);
-        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+        if (page != Form && page != Result)
         {
-            int x = initialized ? AppWindow.Position.X : area.X + (area.Width - w) / 2;
-            int y = initialized ? AppWindow.Position.Y : area.Y + (area.Height - h) / 2;
-            AppWindow.MoveAndResize(new RectInt32(
-                Math.Clamp(x, area.X, area.X + area.Width - w),
-                Math.Clamp(y, area.Y, area.Y + area.Height - h), w, h));
+            CleanupPendingTempFiles();
         }
+        if (wasDifferent && initialized)
+            AnimateEnter(page, back);
         initialized = true;
+    }
+
+    // --- Smooth GPU Microsoft.UI.Composition Fluent Motion (respects Animations setting) ---
+
+    private void AnimateEnter(UIElement target, bool back)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        if (!AnimationsEnabled)
+        {
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Opacity");
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Opacity = 1f;
+            return;
+        }
+
+        var comp = visual.Compositor;
+        var decelerate = comp.CreateCubicBezierEasingFunction(new Vector2(0.0f, 0.0f), new Vector2(0.0f, 1.0f));
+
+        var slide = comp.CreateVector3KeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(back ? 240 : 280);
+        slide.InsertKeyFrame(0.0f, back ? new Vector3(-12f, 0f, 0f) : new Vector3(0f, 14f, 0f));
+        slide.InsertKeyFrame(1.0f, Vector3.Zero, decelerate);
+
+        var fade = comp.CreateScalarKeyFrameAnimation();
+        fade.Duration = TimeSpan.FromMilliseconds(210);
+        fade.InsertKeyFrame(0.0f, 0.0f);
+        fade.InsertKeyFrame(1.0f, 1.0f, decelerate);
+
+        visual.StartAnimation("Translation", slide);
+        visual.StartAnimation("Opacity", fade);
+    }
+
+    private void AnimateTabSlide(UIElement target, bool fromRight)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        if (!AnimationsEnabled)
+        {
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Opacity");
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Opacity = 1f;
+            return;
+        }
+
+        var comp = visual.Compositor;
+        var decelerate = comp.CreateCubicBezierEasingFunction(new Vector2(0.0f, 0.0f), new Vector2(0.0f, 1.0f));
+
+        var slide = comp.CreateVector3KeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(230);
+        slide.InsertKeyFrame(0.0f, new Vector3(fromRight ? 10f : -10f, 0f, 0f));
+        slide.InsertKeyFrame(1.0f, Vector3.Zero, decelerate);
+
+        var fade = comp.CreateScalarKeyFrameAnimation();
+        fade.Duration = TimeSpan.FromMilliseconds(180);
+        fade.InsertKeyFrame(0.0f, 0.0f);
+        fade.InsertKeyFrame(1.0f, 1.0f, decelerate);
+
+        visual.StartAnimation("Translation", slide);
+        visual.StartAnimation("Opacity", fade);
+    }
+
+    private void Scroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        bool elevated = Scroll.VerticalOffset > 2;
+        if (elevated != heroElevated) SetHeroDivider(elevated);
+    }
+
+    private void SetHeroDivider(bool elevated)
+    {
+        heroElevated = elevated;
+        var visual = ElementCompositionPreview.GetElementVisual(HeroScrollDivider);
+        if (!AnimationsEnabled)
+        {
+            visual.StopAnimation("Opacity");
+            visual.Opacity = elevated ? 1.0f : 0.0f;
+            return;
+        }
+        var comp = visual.Compositor;
+        var anim = comp.CreateScalarKeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(180);
+        anim.InsertKeyFrame(1.0f, elevated ? 1.0f : 0.0f,
+            comp.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f)));
+        visual.StartAnimation("Opacity", anim);
+    }
+
+    private async void HeroBack_Click(object sender, RoutedEventArgs e)
+    {
+        if (SettingsView.Visibility == Visibility.Visible)
+        {
+            await HandleSettingsBack();
+            return;
+        }
+        await Run(() => ShowHome(back: true));
     }
 
     private void Message(string text, InfoBarSeverity severity = InfoBarSeverity.Success)
     {
         dismiss.Stop();
+        NoticeHost.Visibility = Visibility.Visible;
         Notice.Severity = severity;
         Notice.Message = text;
         Notice.IsOpen = true;
-        if (severity == InfoBarSeverity.Success) dismiss.Start();
+
+        var visual = ElementCompositionPreview.GetElementVisual(NoticeHost);
+        if (!AnimationsEnabled)
+        {
+            visual.StopAnimation("Translation");
+            visual.StopAnimation("Opacity");
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            visual.Opacity = 1f;
+        }
+        else
+        {
+            var comp = visual.Compositor;
+            var spring = comp.CreateSpringVector3Animation();
+            spring.InitialValue = new Vector3(0f, 16f, 0f);
+            spring.FinalValue = Vector3.Zero;
+            spring.DampingRatio = 0.82f;
+            spring.Period = TimeSpan.FromMilliseconds(45);
+
+            var fade = comp.CreateScalarKeyFrameAnimation();
+            fade.Duration = TimeSpan.FromMilliseconds(180);
+            fade.InsertKeyFrame(0.0f, 0.0f);
+            fade.InsertKeyFrame(1.0f, 1.0f,
+                comp.CreateCubicBezierEasingFunction(new Vector2(0.0f, 0.0f), new Vector2(0.0f, 1.0f)));
+
+            visual.StartAnimation("Translation", spring);
+            visual.StartAnimation("Opacity", fade);
+        }
+
+        if (severity is InfoBarSeverity.Success or InfoBarSeverity.Informational)
+            dismiss.Start();
     }
 
     private void ShowError(Exception error) => Message(error.Message, InfoBarSeverity.Error);
 
-    private async Task ShowHome()
+    private Task ShowHome() => ShowHome(back: false);
+
+    private void UpdateHomeSettingsSummary()
     {
-        SetPage(Home, 620, 625);
-        TurboLabel.Text = settings.Turbo ? "Turbo mode is on" : "Turbo mode is off";
-        ExplorerLabel.Text = ExplorerMenu.Enabled
-            ? "Share with Clutch is available in File Explorer."
-            : "Set up right-click sharing and choose your defaults.";
+        TurboLabel.Text = settings.Turbo ? Loc.Get("TurboOn") : Loc.Get("TurboOff");
+        ExplorerLabel.Text = ExplorerMenu.ModernEnabled
+            ? Loc.Get("ExplorerModernActive")
+            : ExplorerMenu.LegacyEnabled
+                ? Loc.Get("ExplorerLegacyActive")
+                : Loc.Get("ExplorerSetupHint");
+    }
+
+    private void RenderActiveLinksList()
+    {
+        LiveHeader.Text = live.Length == 0
+            ? Loc.Get("ActiveLinks")
+            : Loc.Get("ActiveLinksCount", live.Length);
+        Empty.Visibility = When(live.Length == 0);
+        Links.Visibility = When(live.Length > 0);
+        StopAll.Visibility = When(live.Length > 1);
+        Links.Children.Clear();
+        foreach (var item in live) Links.Children.Add(LinkRow(item));
+    }
+
+    private async Task ShowHome(bool back)
+    {
+        SetHero([(Loc.Get("HeroShareNearby"), null)], showBack: false, showSettingsBtn: true);
+        SetPage(Home, back);
+        UpdateHomeSettingsSummary();
         await Refresh(force: true);
+    }
+
+    private async Task EnsureSessionDeviceNameAsync()
+    {
+        if (!string.IsNullOrEmpty(sessionDeviceName)) return;
+        try
+        {
+            var info = await host.Send<SessionInfo>(new { op = "sessionInfo" });
+            sessionDeviceName = info.DeviceName;
+        }
+        catch { }
     }
 
     private async Task Refresh(bool force = false)
@@ -123,67 +1078,123 @@ public sealed partial class MainWindow : Window
         var items = await host.Send<Share[]>(new { op = "list" });
         if (items.Length == 0) timer.Stop();
         else timer.Start();
+        CleanupExpiredShareTempFiles(items);
+
         bool changed = force || !live.SequenceEqual(items);
         live = items;
         if (selected != null && live.All(item => item.Id != selected.Id))
         {
-            await ShowHome();
-            Message("That link has expired.", InfoBarSeverity.Informational);
+            await ShowHome(back: true);
+            Message(Loc.Get("LinkExpired"), InfoBarSeverity.Informational);
             return;
         }
         if (!changed || Home.Visibility != Visibility.Visible) return;
-        LiveHeader.Text = items.Length == 0 ? "Active links" : $"Active links  ·  {items.Length}";
-        Empty.Visibility = When(items.Length == 0);
-        Links.Visibility = When(items.Length > 0);
-        StopAll.Visibility = When(items.Length > 1);
-        Links.Children.Clear();
-        foreach (var item in items) Links.Children.Add(LinkRow(item));
+        RenderActiveLinksList();
     }
 
     private static Visibility When(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
 
     private Border LinkRow(Share share)
     {
-        var row = new Grid { ColumnSpacing = 9 };
+        var row = new Grid { ColumnSpacing = 8 };
         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        var name = new TextBlock { Text = share.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis };
+        var name = new TextBlock
+        {
+            Text = share.Name,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
         var info = new TextBlock { Text = Summary(share), Style = (Style)Application.Current.Resources["Hint"] };
         var details = new Button
         {
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(5), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(5),
+            Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Content = new StackPanel { Spacing = 3, Children = { name, info } }
+            Content = new StackPanel { Spacing = 2, Children = { name, info } }
         };
-        ToolTipService.SetToolTip(details, $"{share.Path}\nShow link and QR code");
+        ToolTipService.SetToolTip(details, Loc.Get("LinkTooltipDetails", share.Path));
         details.Click += async (_, _) => await Run(() => ShowLink(share, false));
-        var copy = new Button { Content = "Copy link" };
-        copy.Click += (_, _) => Copy(share.Url, "Link copied");
-        var stop = new Button { Content = "Stop" };
+        var copy = new Button { Content = Loc.Get("CopyLink"), Style = (Style)Application.Current.Resources["Choice"], Padding = new Thickness(12, 6, 12, 6) };
+        copy.Click += (_, _) => Copy(share.Url, Loc.Get("LinkCopied"));
+        var stop = new Button { Content = Loc.Get("Stop"), Style = (Style)Application.Current.Resources["DangerButton"], Padding = new Thickness(12, 6, 12, 6) };
         stop.Click += async (_, _) => await Run(() => Stop(share.Id));
         Grid.SetColumn(copy, 1);
         Grid.SetColumn(stop, 2);
         row.Children.Add(details);
         row.Children.Add(copy);
         row.Children.Add(stop);
-        return new Border { Style = (Style)Application.Current.Resources["Card"], Padding = new Thickness(10), Child = row };
+        return new Border
+        {
+            Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            MinHeight = 56,
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = row
+        };
     }
 
     private static string Summary(Share share)
     {
-        var access = share.Access switch { "archive" => "Files + ZIP", "browse" => "Names only", _ => "Download" };
-        var transfers = share.Downloads == 0 ? "" : $"  ·  {share.Downloads} started";
-        return $"{access}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
+        var access = share.Access == "readwrite" ? Loc.Get("SummaryReadWrite") : Loc.Get("SummaryRead");
+        var ls = share.LocalSend ? $"  ·  {Loc.Get("SummaryLocalSend")}" : "";
+        var pin = share.Protect ? $"  ·  {Loc.Get("SummaryPin")}" : "";
+        var transfers = share.Downloads == 0 ? "" : $"  ·  {Loc.Get("SummaryStarted", share.Downloads)}";
+        var until = Loc.Get("SummaryUntil", $"{share.End:MMM d}, {share.End:t}");
+        return $"{access}{ls}{pin}  ·  {until}{transfers}";
     }
 
     private async Task Stop(string? id)
     {
-        if (id == null) await host.Send<object?>(new { op = "stopAll" });
-        else await host.Send<object?>(new { op = "stop", id });
-        await ShowHome();
+        if (id == null)
+        {
+            await host.Send<object?>(new { op = "stopAll" });
+            CleanupAllTempFiles();
+        }
+        else
+        {
+            await host.Send<object?>(new { op = "stop", id });
+            CleanupTempFilesForShare(id);
+        }
+        await ShowHome(back: true);
+    }
+
+    private void CleanupPendingTempFiles()
+    {
+        if (pendingTempFiles == null) return;
+        DeleteTempFiles(pendingTempFiles);
+        pendingTempFiles = null;
+    }
+
+    private void CleanupTempFilesForShare(string id)
+    {
+        if (tempFilesByShare.Remove(id, out var files))
+            DeleteTempFiles(files);
+    }
+
+    private void CleanupExpiredShareTempFiles(Share[] active)
+    {
+        var ids = active.Select(s => s.Id).ToHashSet();
+        foreach (var stale in tempFilesByShare.Keys.Where(k => !ids.Contains(k)).ToList())
+            CleanupTempFilesForShare(stale);
+    }
+
+    private void CleanupAllTempFiles()
+    {
+        CleanupPendingTempFiles();
+        foreach (var files in tempFilesByShare.Values)
+            DeleteTempFiles(files);
+        tempFilesByShare.Clear();
+    }
+
+    private static void DeleteTempFiles(IEnumerable<string> files)
+    {
+        foreach (string file in files)
+        {
+            try { if (File.Exists(file)) File.Delete(file); } catch { }
+        }
     }
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -194,14 +1205,12 @@ public sealed partial class MainWindow : Window
         asking = true;
         try
         {
-            var dialog = new ContentDialog
-            {
-                Title = "Keep sharing?",
-                Content = "Minimize Clutch to keep links active. Exiting stops all links and transfers.",
-                PrimaryButtonText = "Minimize", SecondaryButtonText = "Stop and exit",
-                CloseButtonText = "Cancel", XamlRoot = Root.XamlRoot,
-                DefaultButton = ContentDialogButton.Primary
-            };
+            var dialog = CreateDialog(
+                Loc.Get("KeepSharingTitle"),
+                Loc.Get("KeepSharingContent"),
+                Loc.Get("Minimize"),
+                Loc.Get("Cancel"),
+                Loc.Get("StopAndExit"));
             var answer = await dialog.ShowAsync();
             if (answer == ContentDialogResult.Primary && AppWindow.Presenter is OverlappedPresenter presenter)
                 presenter.Minimize();
@@ -214,17 +1223,19 @@ public sealed partial class MainWindow : Window
         finally { asking = false; }
     }
 
-    private async void Home_Click(object sender, RoutedEventArgs e) => await Run(ShowHome);
+    private async void Home_Click(object sender, RoutedEventArgs e) => await Run(() => ShowHome(back: true));
     private async void Stop_Click(object sender, RoutedEventArgs e) => await Run(() => Stop(selected!.Id));
     private async void StopAll_Click(object sender, RoutedEventArgs e) => await Run(() => Stop(null));
-    private async void Settings_Click(object sender, RoutedEventArgs e) => await Run(() => Configure(null));
+    private async void Settings_Click(object sender, RoutedEventArgs e) => await Run(OpenSettingsRoot);
 
     private async void File_Click(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
         picker.FileTypeFilter.Add("*");
-        if (await picker.PickSingleFileAsync() is { } file) await Configure(file.Path);
+        var picked = await picker.PickMultipleFilesAsync();
+        if (picked is { Count: > 0 })
+            await Configure(picked.Select(f => f.Path).ToArray());
     });
 
     private async void Folder_Click(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -232,21 +1243,21 @@ public sealed partial class MainWindow : Window
         var picker = new FolderPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
         picker.FileTypeFilter.Add("*");
-        if (await picker.PickSingleFolderAsync() is { } folder) await Configure(folder.Path);
+        if (await picker.PickSingleFolderAsync() is { } folder)
+            await Configure([folder.Path]);
     });
 
     private async void Path_Click(object sender, RoutedEventArgs e) => await Run(async () =>
     {
-        var input = new TextBox { Header = "File, folder or drive", PlaceholderText = @"C:\Photos" };
-        var dialog = new ContentDialog
-        {
-            Title = "Share by path", Content = input, XamlRoot = Root.XamlRoot,
-            PrimaryButtonText = "Continue", CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary
-        };
+        var input = new TextBox { Header = Loc.Get("ShareByPathHeader"), PlaceholderText = @"C:\Photos" };
+        var dialog = CreateDialog(
+            Loc.Get("ShareByPathTitle"),
+            input,
+            Loc.Get("Continue"),
+            Loc.Get("Cancel"));
         dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            await Configure(input.Text.Trim().Trim('"'));
+            await Configure([input.Text.Trim().Trim('"')]);
     });
 
     private void Drive_Click(object sender, RoutedEventArgs e)
@@ -258,7 +1269,7 @@ public sealed partial class MainWindow : Window
                 d.DriveType is DriveType.Fixed or DriveType.Removable && d.IsReady))
             {
                 var item = new MenuFlyoutItem { Text = $"{drive.Name}   {drive.VolumeLabel}" };
-                item.Click += async (_, _) => await Run(() => Configure(drive.Name));
+                item.Click += async (_, _) => await Run(() => Configure([drive.Name]));
                 menu.Items.Add(item);
             }
             menu.ShowAt((FrameworkElement)sender);
@@ -266,24 +1277,174 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { ShowError(ex); }
     }
 
+    // --- Ctrl+V Clipboard Paste (Explorer files/folders, screenshots/images, paths, plain text) ---
+    private async void Root_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.V) return;
+        if (!InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down)) return;
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down)) return;
+        if (Home.Visibility != Visibility.Visible || busy || asking) return;
+        if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox) return;
+        args.Handled = true;
+        await Run(PasteFromClipboard);
+    }
+
+    private async Task PasteFromClipboard()
+    {
+        var content = Clipboard.GetContent();
+        if (content.Contains(StandardDataFormats.StorageItems))
+        {
+            var items = await content.GetStorageItemsAsync();
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            if (paths.Length > 0)
+            {
+                await Configure(paths);
+                return;
+            }
+        }
+        if (content.Contains(StandardDataFormats.Bitmap))
+        {
+            var bitmapRef = await content.GetBitmapAsync();
+            using var srcStream = await bitmapRef.OpenReadAsync();
+            var decoder = await BitmapDecoder.CreateAsync(srcStream);
+            using var softwareBitmap = await decoder.GetSoftwareBitmapAsync();
+            string tempDir = Path.Combine(Path.GetTempPath(), "Clutch", "clipboard");
+            Directory.CreateDirectory(tempDir);
+            string filePath = Path.Combine(tempDir, $"Screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            var storageFolder = await StorageFolder.GetFolderFromPathAsync(tempDir);
+            var storageFile = await storageFolder.CreateFileAsync(Path.GetFileName(filePath), CreationCollisionOption.GenerateUniqueName);
+            using (var outStream = await storageFile.OpenAsync(FileAccessMode.ReadWrite))
+            {
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream);
+                encoder.SetSoftwareBitmap(softwareBitmap);
+                await encoder.FlushAsync();
+            }
+            pendingTempFiles = [storageFile.Path];
+            await Configure([storageFile.Path]);
+            return;
+        }
+        if (content.Contains(StandardDataFormats.Text))
+        {
+            string text = await content.GetTextAsync();
+            if (string.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(Loc.Get("ClipboardEmpty"));
+            var candidatePaths = text
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim().Trim('"'))
+                .ToArray();
+            if (candidatePaths.Length > 0 && candidatePaths.All(p => Path.IsPathFullyQualified(p) && (File.Exists(p) || Directory.Exists(p))))
+            {
+                await Configure(candidatePaths);
+                return;
+            }
+            string tempDir = Path.Combine(Path.GetTempPath(), "Clutch", "clipboard");
+            Directory.CreateDirectory(tempDir);
+            string notePath = Path.Combine(tempDir, $"Note-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            await File.WriteAllTextAsync(notePath, text);
+            pendingTempFiles = [notePath];
+            await Configure([notePath]);
+            return;
+        }
+        Message(Loc.Get("ClipboardPasteHint"), InfoBarSeverity.Informational);
+    }
+
+    // --- Calm, Subtle GPU Composition DropZone Animation ---
+    private void DropZone_DragEnter(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        SetDropVisualState(active: true);
+    }
+
     private void DropZone_DragOver(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.AcceptedOperation = DataPackageOperation.Link;
-        e.DragUIOverride.Caption = "Share with Clutch";
-        DropZone.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.CornflowerBlue);
+        e.DragUIOverride.Caption = Loc.Get("DropCaption");
+        if (!dropActive) SetDropVisualState(active: true);
     }
 
-    private void DropZone_DragLeave(object sender, DragEventArgs e) => DropZone.ClearValue(Border.BorderBrushProperty);
+    private void DropZone_DragLeave(object sender, DragEventArgs e) => SetDropVisualState(active: false);
 
     private async void DropZone_Drop(object sender, DragEventArgs e)
     {
-        DropZone_DragLeave(sender, e);
+        SetDropVisualState(active: false);
         await Run(async () =>
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            if (items.Count != 1) throw new InvalidOperationException("Drop one file or folder at a time.");
-            await Configure(items[0].Path);
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            if (paths.Length == 0) throw new InvalidOperationException(Loc.Get("DropAtLeastOne"));
+            await Configure(paths);
         });
+    }
+
+    private void SetDropVisualState(bool active)
+    {
+        if (dropActive == active) return;
+        dropActive = active;
+
+        if (active)
+        {
+            DropZone.BorderBrush = new SolidColorBrush(accentColor);
+            DropTitle.Text = Loc.Get("DropActiveTitle");
+            DropSubtitle.Text = Loc.Get("DropActiveSubtitle");
+            DropButtons.IsHitTestVisible = false;
+        }
+        else
+        {
+            DropZone.ClearValue(Border.BorderBrushProperty);
+            DropTitle.Text = Loc.Get("DropTitle");
+            DropSubtitle.Text = Loc.Get("DropSubtitle");
+            DropButtons.IsHitTestVisible = true;
+        }
+
+        var illusVis = ElementCompositionPreview.GetElementVisual(IllusGroup);
+        var papersVis = ElementCompositionPreview.GetElementVisual(IllusPapers);
+        var btnVis = ElementCompositionPreview.GetElementVisual(DropButtons);
+        illusVis.CenterPoint = new Vector3((float)IllusGroup.Width / 2f, (float)IllusGroup.Height / 2f, 0f);
+
+        if (!AnimationsEnabled)
+        {
+            illusVis.StopAnimation("Scale");
+            illusVis.StopAnimation("Translation");
+            papersVis.StopAnimation("Translation");
+            btnVis.StopAnimation("Opacity");
+            btnVis.StopAnimation("Translation");
+            illusVis.Scale = active ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
+            illusVis.Properties.InsertVector3("Translation", active ? new Vector3(0f, -4f, 0f) : Vector3.Zero);
+            papersVis.Properties.InsertVector3("Translation", active ? new Vector3(0f, -3f, 0f) : Vector3.Zero);
+            btnVis.Opacity = active ? 0.0f : 1.0f;
+            btnVis.Properties.InsertVector3("Translation", active ? new Vector3(0f, 6f, 0f) : Vector3.Zero);
+            return;
+        }
+
+        var comp = illusVis.Compositor;
+
+        var scaleSpring = comp.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = active ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
+        scaleSpring.DampingRatio = 0.78f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(50);
+        illusVis.StartAnimation("Scale", scaleSpring);
+
+        var liftSpring = comp.CreateSpringVector3Animation();
+        liftSpring.FinalValue = active ? new Vector3(0f, -4f, 0f) : Vector3.Zero;
+        liftSpring.DampingRatio = 0.80f;
+        liftSpring.Period = TimeSpan.FromMilliseconds(50);
+        illusVis.StartAnimation("Translation", liftSpring);
+
+        var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f));
+        var papersLift = comp.CreateVector3KeyFrameAnimation();
+        papersLift.Duration = TimeSpan.FromMilliseconds(240);
+        papersLift.InsertKeyFrame(1.0f, active ? new Vector3(0f, -3f, 0f) : Vector3.Zero, ease);
+        papersVis.StartAnimation("Translation", papersLift);
+
+        var btnFade = comp.CreateScalarKeyFrameAnimation();
+        btnFade.Duration = TimeSpan.FromMilliseconds(200);
+        btnFade.InsertKeyFrame(1.0f, active ? 0.0f : 1.0f, ease);
+        btnVis.StartAnimation("Opacity", btnFade);
+
+        var btnShift = comp.CreateVector3KeyFrameAnimation();
+        btnShift.Duration = TimeSpan.FromMilliseconds(220);
+        btnShift.InsertKeyFrame(1.0f, active ? new Vector3(0f, 6f, 0f) : Vector3.Zero, ease);
+        btnVis.StartAnimation("Translation", btnShift);
     }
 }
