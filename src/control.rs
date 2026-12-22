@@ -137,11 +137,8 @@ impl Host {
                 if scope.is_drive() && !confirm_drive {
                     return Err("Confirm sharing the entire drive first.");
                 }
-                if !scope.is_dir() && (access != Access::Download || dav) {
-                    return Err("A single file only supports file download.");
-                }
-                if dav && access == Access::Browse {
-                    return Err("WebDAV requires file downloads.");
+                if !scope.is_dir() && (access != Access::Read || dav) {
+                    return Err("A single file only supports read access.");
                 }
                 let listener = TcpListener::bind((ip, 0)).await.map_err(
                     |_| "Can't listen on that network. Check your connection and try again.",

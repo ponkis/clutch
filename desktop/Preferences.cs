@@ -3,30 +3,166 @@ using System.Text.Json;
 
 namespace Clutch;
 
-internal sealed record Preferences(int Minutes = 60, string Access = "download", bool Protect = false,
-    bool Dav = false, bool Turbo = false, string? Ip = null)
+internal enum ShareCategory
+{
+    Folder,
+    Image,
+    Media,
+    File,
+    Drive
+}
+
+internal sealed record CategoryDefaults(
+    int Minutes = 60,
+    string Access = "read",
+    bool Protect = false,
+    bool Dav = false)
+{
+    public CategoryDefaults Sanitize(bool allowWriteAndDav)
+    {
+        int minutes = Minutes is > 0 and <= 10080 ? Minutes : 60;
+        string access = allowWriteAndDav && Access == "readwrite" ? "readwrite" : "read";
+        bool dav = allowWriteAndDav && Dav;
+        return new(minutes, access, Protect, dav);
+    }
+}
+
+internal sealed record Preferences(
+    bool Turbo = false,
+    string? Ip = null,
+    CategoryDefaults? Folders = null,
+    CategoryDefaults? Images = null,
+    CategoryDefaults? Media = null,
+    CategoryDefaults? Files = null,
+    CategoryDefaults? Drives = null)
 {
     private static readonly string Config = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch", "settings.json");
+
+    public static CategoryDefaults DefaultFolders { get; } = new(60, "read", false, false);
+    public static CategoryDefaults DefaultImages { get; } = new(30, "read", false, false);
+    public static CategoryDefaults DefaultMedia { get; } = new(60, "read", false, false);
+    public static CategoryDefaults DefaultFiles { get; } = new(60, "read", false, false);
+    public static CategoryDefaults DefaultDrives { get; } = new(30, "read", true, false);
+
+    public CategoryDefaults For(ShareCategory category) => category switch
+    {
+        ShareCategory.Folder => (Folders ?? DefaultFolders).Sanitize(true),
+        ShareCategory.Image => (Images ?? DefaultImages).Sanitize(false),
+        ShareCategory.Media => (Media ?? DefaultMedia).Sanitize(false),
+        ShareCategory.File => (Files ?? DefaultFiles).Sanitize(false),
+        ShareCategory.Drive => (Drives ?? DefaultDrives).Sanitize(true),
+        _ => DefaultFiles
+    };
+
+    public Preferences WithCategory(ShareCategory category, CategoryDefaults value) => category switch
+    {
+        ShareCategory.Folder => this with { Folders = value.Sanitize(true) },
+        ShareCategory.Image => this with { Images = value.Sanitize(false) },
+        ShareCategory.Media => this with { Media = value.Sanitize(false) },
+        ShareCategory.File => this with { Files = value.Sanitize(false) },
+        ShareCategory.Drive => this with { Drives = value.Sanitize(true) },
+        _ => this
+    };
+
+    public Preferences Normalized() => new(
+        Turbo,
+        Ip,
+        For(ShareCategory.Folder),
+        For(ShareCategory.Image),
+        For(ShareCategory.Media),
+        For(ShareCategory.File),
+        For(ShareCategory.Drive));
 
     public static Preferences Read()
     {
         try
         {
-            var value = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Config));
-            if (value is { Minutes: > 0 and <= 10080, Access: "browse" or "download" or "archive" })
-                return value;
+            string raw = File.ReadAllText(Config);
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            // Migrate legacy flat preferences (Minutes/Access/Protect/Dav at root).
+            if (root.TryGetProperty("Minutes", out var minsProp) && !root.TryGetProperty("Folders", out _))
+            {
+                int minutes = minsProp.TryGetInt32(out int m) && m is > 0 and <= 10080 ? m : 60;
+                bool protect = root.TryGetProperty("Protect", out var p) && p.ValueKind == JsonValueKind.True;
+                bool dav = root.TryGetProperty("Dav", out var d) && d.ValueKind == JsonValueKind.True;
+                bool turbo = root.TryGetProperty("Turbo", out var t) && t.ValueKind == JsonValueKind.True;
+                string? ip = root.TryGetProperty("Ip", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
+                var folderDef = new CategoryDefaults(minutes, "read", protect, dav);
+                var fileDef = new CategoryDefaults(minutes, "read", protect, false);
+                return new Preferences(turbo, ip, folderDef, fileDef, fileDef, fileDef, folderDef with { Protect = true }).Normalized();
+            }
+            var value = JsonSerializer.Deserialize<Preferences>(raw);
+            if (value != null) return value.Normalized();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        return new();
+        return new Preferences().Normalized();
     }
 
     public void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Config)!);
-        File.WriteAllText(Config + ".tmp", JsonSerializer.Serialize(this));
+        File.WriteAllText(Config + ".tmp", JsonSerializer.Serialize(Normalized()));
         File.Move(Config + ".tmp", Config, true);
     }
+}
+
+internal static class ShareCategories
+{
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico", ".heic", ".heif", ".svg", ".tif", ".tiff"
+    };
+
+    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mov", ".avi", ".webm", ".mkv", ".ogv", ".wmv",
+        ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".flac", ".aac", ".wma", ".opus"
+    };
+
+    public static ShareCategory Classify(string path, bool isDirectory, bool isDrive)
+    {
+        if (isDrive) return ShareCategory.Drive;
+        if (isDirectory) return ShareCategory.Folder;
+        string ext = Path.GetExtension(path);
+        if (ImageExtensions.Contains(ext)) return ShareCategory.Image;
+        if (MediaExtensions.Contains(ext)) return ShareCategory.Media;
+        return ShareCategory.File;
+    }
+
+    public static bool SupportsWriteAndDav(ShareCategory category) =>
+        category is ShareCategory.Folder or ShareCategory.Drive;
+
+    public static string Title(ShareCategory category) => category switch
+    {
+        ShareCategory.Folder => "Folders",
+        ShareCategory.Image => "Images",
+        ShareCategory.Media => "Media",
+        ShareCategory.File => "Files",
+        ShareCategory.Drive => "Drives",
+        _ => "Files"
+    };
+
+    public static string Subtitle(ShareCategory category) => category switch
+    {
+        ShareCategory.Folder => "Expiration, Read or Read & write permissions, password, and WebDAV.",
+        ShareCategory.Image => "Defaults for photos and image files (.jpg, .png, .webp, .heic, and more).",
+        ShareCategory.Media => "Defaults for video and audio files (.mp4, .mov, .mp3, .wav, and more).",
+        ShareCategory.File => "Fallback defaults for documents, archives, and all other files.",
+        ShareCategory.Drive => "Defaults when sharing an entire local drive.",
+        _ => ""
+    };
+
+    public static string Glyph(ShareCategory category) => category switch
+    {
+        ShareCategory.Folder => "\uE8B7",
+        ShareCategory.Image => "\uEB9F",
+        ShareCategory.Media => "\uE714",
+        ShareCategory.File => "\uE8A5",
+        ShareCategory.Drive => "\uEDA2",
+        _ => "\uE8A5"
+    };
 }
 
 internal static class ExplorerMenu

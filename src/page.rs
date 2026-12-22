@@ -1,5 +1,8 @@
 //! The recipient only needs a browser. All links work without scripts or remote assets.
-use crate::files::Entry;
+use crate::{
+    files::Entry,
+    http::{PreviewKind, preview_kind},
+};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt::Write;
 use std::time::{Duration, SystemTime};
@@ -12,12 +15,35 @@ pub struct Page<'a> {
     pub children: &'a [Entry],
     pub page: usize,
     pub remaining: Duration,
-    pub access: &'a str,
+    pub can_write: bool,
+    pub text_preview: Option<(&'a str, bool)>,
 }
 
 const STYLE: &str = include_str!("guest/style.css");
 const ICONS: &str = include_str!("guest/icons.svg");
 const PAGE_SIZE: usize = 100;
+const MAX_THUMB_BYTES: u64 = 15 * 1024 * 1024;
+
+fn browser_image(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "bmp" | "ico"
+    )
+}
+
+fn can_inline_preview(entry: &Entry) -> bool {
+    if entry.is_dir {
+        return false;
+    }
+    match preview_kind(&entry.name) {
+        Some(PreviewKind::Image) => browser_image(&entry.name),
+        Some(PreviewKind::Video | PreviewKind::Audio | PreviewKind::Pdf | PreviewKind::Text) => {
+            true
+        }
+        None => false,
+    }
+}
 
 fn shell(title: &str, body: &str) -> String {
     format!(
@@ -56,7 +82,6 @@ pub fn unavailable() -> String {
 
 pub fn render(page: Page<'_>) -> String {
     let folder = page.entry.is_dir;
-    let can_download = matches!(page.access, "download" | "archive");
     let name = if page.relative.is_empty() {
         page.name
     } else {
@@ -76,42 +101,137 @@ pub fn render(page: Page<'_>) -> String {
     let mut body = format!(r#"<section class="panel {layout}">"#);
     breadcrumbs(&mut body, &page);
     let icon = icon(page.entry);
-    let name = escape(name);
+    let escaped_name = escape(name);
     let expires = expires(page.remaining);
-    write!(
-        body,
-        r##"<div class="summary">
-<svg class="hero" aria-hidden="true"><use href="#{icon}"/></svg>
-<div class="identity">
-  <h1><bdi>{name}</bdi></h1>
-  <div class="meta">{detail}<span aria-hidden="true">·</span><span class="expiry"><svg aria-hidden="true"><use href="#clock"/></svg>{expires}</span></div>
-</div>"##
-    ).unwrap();
-    if !can_download {
-        body.push_str(r#"<span class="access">Browse only</span>"#);
-    } else if !folder || (page.access == "archive" && !page.children.is_empty()) {
-        let (route, label) = if folder {
-            ("zip", "Download ZIP")
-        } else {
-            ("download", "Download file")
-        };
-        let url = link(page.base, route, page.relative);
+    body.push_str(r#"<div class="summary">"#);
+
+    if folder {
         write!(
             body,
-            r##"<a class="button" href="{url}" download><svg aria-hidden="true"><use href="#download"/></svg>{label}</a>"##
-        ).unwrap();
+            r##"<svg class="hero" aria-hidden="true"><use href="#{icon}"/></svg>"##
+        )
+        .unwrap();
+    } else {
+        render_file_preview(&mut body, &page, icon, &escaped_name);
+    }
+
+    let badge = if page.can_write {
+        r#"<span aria-hidden="true">·</span><span class="badge">Read &amp; write</span>"#
+    } else {
+        ""
+    };
+    write!(
+        body,
+        r##"<div class="identity">
+  <h1><bdi>{escaped_name}</bdi></h1>
+  <div class="meta">{detail}<span aria-hidden="true">·</span><span class="expiry"><svg aria-hidden="true"><use href="#clock"/></svg>{expires}</span>{badge}</div>
+</div>"##
+    )
+    .unwrap();
+
+    if !folder {
+        let url = link(page.base, "download", page.relative);
+        write!(
+            body,
+            r##"<a class="button" href="{url}" download><svg aria-hidden="true"><use href="#download"/></svg>Download file</a>"##
+        )
+        .unwrap();
+    } else if !page.children.is_empty() {
+        let url = link(page.base, "zip", page.relative);
+        write!(
+            body,
+            r##"<a class="button" href="{url}" download><svg aria-hidden="true"><use href="#download"/></svg>Download ZIP</a>"##
+        )
+        .unwrap();
     }
     body.push_str("</div>");
     if folder {
-        listing(&mut body, &page, can_download);
+        if page.can_write {
+            write_toolbar(&mut body, &page);
+        }
+        listing(&mut body, &page);
     }
     body.push_str("</section>");
-    if can_download {
-        body.push_str(
-            "<footer>The sender needs to stay online until your download finishes.</footer>",
-        );
-    }
+    body.push_str("<footer>The sender needs to stay online until your transfer finishes.</footer>");
     shell(title, &body)
+}
+
+fn render_file_preview(body: &mut String, page: &Page<'_>, icon: &str, escaped_name: &str) {
+    let preview_url = link(page.base, "preview", page.relative);
+    match preview_kind(&page.entry.name) {
+        Some(PreviewKind::Image) if browser_image(&page.entry.name) => {
+            write!(
+                body,
+                r#"<div class="preview-wrap"><div class="preview-stage"><img class="preview-img" src="{preview_url}" alt="{escaped_name}"></div></div>"#
+            )
+            .unwrap();
+        }
+        Some(PreviewKind::Video) => {
+            write!(
+                body,
+                r#"<div class="preview-wrap"><div class="preview-stage"><video class="preview-video" controls preload="metadata" playsinline src="{preview_url}"></video></div></div>"#
+            )
+            .unwrap();
+        }
+        Some(PreviewKind::Audio) => {
+            write!(
+                body,
+                r##"<svg class="hero" aria-hidden="true"><use href="#{icon}"/></svg><audio class="preview-audio" controls preload="metadata" src="{preview_url}"></audio>"##
+            )
+            .unwrap();
+        }
+        Some(PreviewKind::Pdf) => {
+            write!(
+                body,
+                r#"<div class="preview-wrap"><div class="preview-stage"><iframe class="preview-pdf" src="{preview_url}" title="{escaped_name}"></iframe></div></div>"#
+            )
+            .unwrap();
+        }
+        Some(PreviewKind::Text) if page.text_preview.is_some() => {
+            let (snippet, truncated) = page.text_preview.unwrap();
+            write!(
+                body,
+                r#"<div class="preview-wrap"><div class="preview-text-box"><pre class="preview-text">{}</pre>"#,
+                escape(snippet)
+            )
+            .unwrap();
+            if truncated {
+                body.push_str(
+                    r#"<div class="preview-note">Showing first 64 KB — download for the full file.</div>"#,
+                );
+            }
+            body.push_str("</div></div>");
+        }
+        _ => {
+            write!(
+                body,
+                r##"<svg class="hero" aria-hidden="true"><use href="#{icon}"/></svg>"##
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn write_toolbar(body: &mut String, page: &Page<'_>) {
+    let upload_url = link(page.base, "upload", page.relative);
+    let mkdir_url = link(page.base, "mkdir", page.relative);
+    write!(
+        body,
+        r##"<div class="write-bar">
+  <form class="inline-form" method="post" action="{upload_url}" enctype="multipart/form-data">
+    <input class="file-input" type="file" name="file" multiple required aria-label="Choose files to upload">
+    <button class="button secondary" type="submit"><svg aria-hidden="true"><use href="#upload"/></svg>Upload</button>
+  </form>
+  <details class="mkdir-details">
+    <summary class="button secondary"><svg aria-hidden="true"><use href="#new-folder"/></svg>New folder</summary>
+    <form class="inline-form" method="post" action="{mkdir_url}">
+      <input class="text-input" type="text" name="name" placeholder="Folder name" maxlength="180" required>
+      <button class="button secondary" type="submit">Create</button>
+    </form>
+  </details>
+</div>"##
+    )
+    .unwrap();
 }
 
 // Keep navigation compact even for a deep folder. The last link always goes up one level.
@@ -143,7 +263,7 @@ fn breadcrumbs(body: &mut String, page: &Page<'_>) {
     body.push_str("</nav>");
 }
 
-fn listing(body: &mut String, page: &Page<'_>, can_download: bool) {
+fn listing(body: &mut String, page: &Page<'_>) {
     if page.children.is_empty() {
         body.push_str(r#"<p class="empty">This folder is empty.</p>"#);
         return;
@@ -154,54 +274,88 @@ fn listing(body: &mut String, page: &Page<'_>, can_download: bool) {
     if total > 1 {
         pager(body, page, current, total);
     }
-    body.push_str(r#"<div class="columns grid" aria-hidden="true"><span>Name</span><span class="date">Modified</span><span>Size</span></div><ul>"#);
+    body.push_str(r#"<div class="columns grid" aria-hidden="true"><span>Name</span><span class="date">Modified</span><span>Size</span><span></span></div><ul>"#);
+    let delete_url = link(page.base, "delete", page.relative);
     for entry in page.children[first..].iter().take(PAGE_SIZE) {
         let name = escape(&entry.name);
-        let action = if entry.is_dir {
-            Some(("", "Open folder", "next"))
-        } else if can_download {
-            Some(("download", "Download", "download"))
+        let item_path = if page.relative.is_empty() {
+            entry.name.clone()
         } else {
-            None
+            format!("{}/{}", page.relative, entry.name)
         };
-        body.push_str("<li>");
-        if let Some((route, label, _)) = action {
-            let path = if page.relative.is_empty() {
-                entry.name.clone()
-            } else {
-                format!("{}/{}", page.relative, entry.name)
-            };
-            let url = link(page.base, route, &path);
-            let download = if entry.is_dir { "" } else { " download" };
-            write!(
-                body,
-                r#"<a class="row grid" href="{url}"{download}><span class="sr">{label} </span>"#
-            )
-            .unwrap();
+        let previewable = can_inline_preview(entry);
+        let (row_url, row_download, row_label) = if entry.is_dir {
+            (link(page.base, "", &item_path), "", "Open folder")
+        } else if previewable {
+            (link(page.base, "", &item_path), "", "Preview")
         } else {
-            body.push_str(r#"<div class="row grid">"#);
-        }
-        let icon = icon(entry);
+            (
+                link(page.base, "download", &item_path),
+                " download",
+                "Download",
+            )
+        };
+        let icon_name = icon(entry);
         let bytes = if entry.is_dir {
             String::new()
         } else {
             size(entry.size)
         };
+        let show_thumb = !entry.is_dir
+            && browser_image(&entry.name)
+            && entry.size > 0
+            && entry.size <= MAX_THUMB_BYTES;
+
+        body.push_str(r#"<li class="row-wrap">"#);
         write!(
             body,
-            r##"<span class="item"><svg aria-hidden="true"><use href="#{icon}"/></svg><bdi>{name}</bdi></span><span class="date">{}</span><span>{bytes}</span>"##,
-            modified(entry.modified)
-        ).unwrap();
-        if let Some((_, _, glyph)) = action {
+            r#"<a class="row-link" href="{row_url}"{row_download}><span class="sr">{row_label} </span><span class="item">"#
+        )
+        .unwrap();
+        if show_thumb {
+            let thumb_url = link(page.base, "preview", &item_path);
             write!(
                 body,
-                r##"<svg class="action" aria-hidden="true"><use href="#{glyph}"/></svg></a>"##
+                r##"<span class="thumb-box"><svg aria-hidden="true"><use href="#{icon_name}"/></svg><img class="thumb-img" src="{thumb_url}" alt="" loading="lazy" decoding="async"></span>"##
             )
             .unwrap();
         } else {
-            body.push_str("</div>");
+            write!(
+                body,
+                r##"<svg aria-hidden="true"><use href="#{icon_name}"/></svg>"##
+            )
+            .unwrap();
         }
-        body.push_str("</li>");
+        write!(
+            body,
+            r#"<bdi>{name}</bdi></span><span class="date">{}</span><span>{bytes}</span></a><div class="row-actions">"#,
+            modified(entry.modified)
+        )
+        .unwrap();
+        if entry.is_dir {
+            let open_url = link(page.base, "", &item_path);
+            write!(
+                body,
+                r##"<a class="icon-btn" href="{open_url}" aria-label="Open {name}"><svg aria-hidden="true"><use href="#next"/></svg></a>"##
+            )
+            .unwrap();
+        } else {
+            let dl_url = link(page.base, "download", &item_path);
+            write!(
+                body,
+                r##"<a class="icon-btn" href="{dl_url}" download aria-label="Download {name}" title="Download"><svg aria-hidden="true"><use href="#download"/></svg></a>"##
+            )
+            .unwrap();
+        }
+        if page.can_write {
+            write!(
+                body,
+                r##"<form method="post" action="{delete_url}"><input type="hidden" name="item" value="{}"><button class="icon-btn danger" type="submit" aria-label="Delete {name}" title="Delete"><svg aria-hidden="true"><use href="#trash"/></svg></button></form>"##,
+                escape(&item_path)
+            )
+            .unwrap();
+        }
+        body.push_str("</div></li>");
     }
     body.push_str("</ul>");
     if total > 1 {
@@ -250,7 +404,7 @@ fn escape(raw: &str) -> String {
             '"' => html.push_str("&quot;"),
             '\'' => html.push_str("&#39;"),
             // Keep direction overrides from disguising a file extension.
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => html.push('�'),
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => html.push('\u{fffd}'),
             _ => html.push(ch),
         }
     }
@@ -263,12 +417,13 @@ fn icon(entry: &Entry) -> &'static str {
     }
     let extension = entry.name.rsplit_once('.').map_or("", |(_, ext)| ext);
     match extension.to_ascii_lowercase().as_str() {
-        "jpg" | "jpeg" | "heic" | "gif" | "png" | "avif" | "webp" | "svg" | "bmp" => "image",
-        "mp4" | "m4v" | "mov" | "avi" | "webm" | "mkv" => "video",
-        "wav" | "mp3" | "ogg" | "m4a" | "flac" | "aac" => "audio",
+        "jpg" | "jpeg" | "heic" | "heif" | "gif" | "png" | "avif" | "webp" | "svg" | "bmp"
+        | "ico" => "image",
+        "mp4" | "m4v" | "mov" | "avi" | "webm" | "mkv" | "ogv" => "video",
+        "wav" | "mp3" | "ogg" | "oga" | "m4a" | "flac" | "aac" => "audio",
         "7z" | "rar" | "zip" | "gz" | "tar" => "archive",
         "pdf" => "pdf",
-        "doc" | "docx" | "txt" | "md" | "odt" | "rtf" => "text",
+        "doc" | "docx" | "txt" | "md" | "odt" | "rtf" | "json" | "csv" | "log" => "text",
         _ => "file",
     }
 }
@@ -328,7 +483,7 @@ mod tests {
         }
     }
 
-    fn page<'a>(root: &'a Entry, children: &'a [Entry], access: &'a str) -> Page<'a> {
+    fn page<'a>(root: &'a Entry, children: &'a [Entry], can_write: bool) -> Page<'a> {
         Page {
             name: &root.name,
             base: "/s/example",
@@ -337,22 +492,31 @@ mod tests {
             children,
             page: 1,
             remaining: Duration::from_secs(3600),
-            access,
+            can_write,
+            text_preview: None,
         }
     }
 
     #[test]
-    fn directory_links_respect_permissions() {
+    fn directory_links_and_write_controls_respect_permissions() {
         let root = entry("Reports", true);
-        let children = [entry("June", true), entry("review.pdf", false)];
-        for access in ["browse", "download", "archive"] {
-            let html = render(page(&root, &children, access));
+        let children = [
+            entry("June", true),
+            entry("review.pdf", false),
+            entry("photo.png", false),
+            entry("archive.bin", false),
+        ];
+        for can_write in [false, true] {
+            let html = render(page(&root, &children, can_write));
             assert!(html.contains("/s/example/?path=June"));
-            assert_eq!(
-                html.contains("/s/example/download?path=review%2Epdf"),
-                access != "browse"
-            );
-            assert_eq!(html.contains("/s/example/zip?path="), access == "archive");
+            assert!(html.contains("/s/example/?path=review%2Epdf"));
+            assert!(html.contains("/s/example/download?path=review%2Epdf"));
+            assert!(html.contains("/s/example/preview?path=photo%2Epng"));
+            assert!(html.contains("/s/example/download?path=archive%2Ebin"));
+            assert!(html.contains("/s/example/zip?path="));
+            assert_eq!(html.contains("/s/example/upload?path="), can_write);
+            assert_eq!(html.contains("/s/example/mkdir?path="), can_write);
+            assert_eq!(html.contains("/s/example/delete?path="), can_write);
             assert!(html.contains("01 Jan 1970"));
         }
     }
@@ -361,7 +525,7 @@ mod tests {
     fn names_are_html_safe_and_links_encode_full_paths_once() {
         let root = entry("July & August", true);
         let children = [entry("<script>+%23 ☀.txt", false)];
-        let mut nested = page(&root, &children, "archive");
+        let mut nested = page(&root, &children, false);
         nested.name = "Root";
         nested.relative = "Photos/July & August";
         let html = render(nested);
@@ -373,19 +537,33 @@ mod tests {
         assert!(html.contains(
             "download?path=Photos%2FJuly%20%26%20August%2F%3Cscript%3E%2B%2523%20%E2%98%80%2Etxt"
         ));
-        assert_eq!(escape("photo\u{202e}exe"), "photo�exe");
+        assert_eq!(escape("photo\u{202e}exe"), "photo\u{fffd}exe");
     }
 
     #[test]
-    fn root_file_is_downloadable_with_empty_relative_path() {
-        let file = entry("a+b.mp3", false);
-        let html = render(page(&file, &[], "download"));
+    fn root_file_renders_preview_or_fallback_icon() {
+        let audio = entry("a+b.mp3", false);
+        let html = render(page(&audio, &[], false));
         assert!(html.contains("a+b.mp3"));
-        assert!(html.contains("1.2 KB"));
-        assert!(html.contains("Expires in 1h"));
+        assert!(html.contains("<audio"));
+        assert!(html.contains("/s/example/preview?path="));
         assert!(html.contains(r#"href="/s/example/download?path=""#));
-        assert!(!html.contains("/zip?"));
-        assert!(!html.contains("<nav"));
+
+        let image = entry("cat.jpg", false);
+        let html = render(page(&image, &[], false));
+        assert!(html.contains(r#"<img class="preview-img" src="/s/example/preview?path=""#));
+
+        let text = entry("notes.txt", false);
+        let mut p = page(&text, &[], false);
+        p.text_preview = Some(("<hello>", true));
+        let html = render(p);
+        assert!(html.contains("&lt;hello&gt;"));
+        assert!(html.contains("Showing first 64 KB"));
+
+        let unknown = entry("backup.bin", false);
+        let html = render(page(&unknown, &[], false));
+        assert!(html.contains(r##"<use href="#file"/>"##));
+        assert!(!html.contains("/preview?"));
     }
 
     #[test]
@@ -394,17 +572,17 @@ mod tests {
         let children: Vec<_> = (0..=PAGE_SIZE)
             .map(|i| entry(&format!("File {i}"), false))
             .collect();
-        let mut request = page(&root, &children, "download");
+        let mut request = page(&root, &children, false);
         request.relative = "Large folder";
         request.page = 0;
         let first = render(request);
-        assert_eq!(first.matches("<li>").count(), PAGE_SIZE);
+        assert_eq!(first.matches("<li ").count(), PAGE_SIZE);
         assert!(first.contains("Page 1 of 2"));
         assert!(first.contains("?path=Large%20folder&amp;page=2"));
-        let mut request = page(&root, &children, "download");
+        let mut request = page(&root, &children, false);
         request.page = usize::MAX;
         let last = render(request);
-        assert_eq!(last.matches("<li>").count(), 1);
+        assert_eq!(last.matches("<li ").count(), 1);
         assert!(last.contains("Page 2 of 2"));
         assert!(last.contains("?path=&amp;page=1"));
     }

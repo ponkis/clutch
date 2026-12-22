@@ -81,15 +81,23 @@ fn endpoint(url: &str) -> (SocketAddr, &str) {
     (addr, path)
 }
 
-fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
+fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, Vec<u8>) {
     let (addr, path) = endpoint(url);
     let mut tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
     tcp.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let length_header = if body.is_empty() {
+        String::new()
+    } else {
+        format!("Content-Length: {}\r\n", body.len())
+    };
     write!(
         tcp,
-        "{method} /{path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{headers}\r\n"
+        "{method} /{path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{length_header}{headers}\r\n"
     )
     .unwrap();
+    if !body.is_empty() {
+        tcp.write_all(body).unwrap();
+    }
     let mut input = BufReader::new(tcp);
     let mut line = String::new();
     input.read_line(&mut line).unwrap();
@@ -106,7 +114,7 @@ fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
             .eq_ignore_ascii_case("transfer-encoding: chunked");
     }
 
-    let mut body = Vec::new();
+    let mut response = Vec::new();
     if chunked && method != "HEAD" {
         loop {
             line.clear();
@@ -116,7 +124,7 @@ fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
                 break;
             }
             assert_eq!(
-                io::copy(&mut input.by_ref().take(size), &mut body).unwrap(),
+                io::copy(&mut input.by_ref().take(size), &mut response).unwrap(),
                 size
             );
             let mut crlf = [0; 2];
@@ -124,9 +132,13 @@ fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
             assert_eq!(crlf, *b"\r\n");
         }
     } else {
-        input.read_to_end(&mut body).unwrap();
+        input.read_to_end(&mut response).unwrap();
     }
-    (status, body)
+    (status, response)
+}
+
+fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
+    request_with_body(method, url, headers, b"")
 }
 
 #[test]
@@ -137,7 +149,7 @@ fn protected_folder_and_webdav_stop_together() {
     let mut host = Host::start();
     let mut create = json!({
         "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":0,
-        "access":"download", "protect":true, "dav":true, "confirmDrive":false
+        "access":"read", "protect":true, "dav":true, "confirmDrive":false
     });
     assert_eq!(host.send(create.clone())["ok"], false);
     create["minutes"] = json!(10081);
@@ -149,11 +161,16 @@ fn protected_folder_and_webdav_stop_together() {
     let dav = share["davUrl"].as_str().unwrap();
     let username = share["username"].as_str().unwrap();
     let password = share["password"].as_str().unwrap();
+    assert_eq!(username, "clutch");
     assert!(!password.is_empty());
     let basic = STANDARD.encode(format!("{username}:{password}"));
     let auth = format!("Authorization: Basic {basic}\r\n");
+    // Mobile keyboards auto-capitalize username (e.g. "Clutch" or "Guest").
+    let cap_basic = STANDARD.encode(format!("Guest:{password}"));
+    let cap_auth = format!("Authorization: basic {cap_basic}\r\n");
     let item = "notes%20%26%20plans.txt";
     let download = format!("{url}download?path={item}");
+    let preview = format!("{url}preview?path={item}");
 
     assert_eq!(request("GET", url, "").0, 401);
     assert_eq!(request("GET", &download, "").0, 401);
@@ -163,23 +180,34 @@ fn protected_folder_and_webdav_stop_together() {
         401
     );
     assert_eq!(request("GET", url, &auth).0, 200);
+    assert_eq!(request("GET", url, &cap_auth).0, 200);
     assert_eq!(request("HEAD", &download, &auth), (200, vec![]));
+    assert_eq!(request("GET", &preview, &auth), (200, b"Clutch".to_vec()));
     let range = format!("{auth}Range: bytes=1-3\r\n");
     assert_eq!(request("GET", &download, &range), (206, b"lut".to_vec()));
-    assert!((400..500).contains(&request("GET", &format!("{url}zip?path="), &auth).0));
+    assert_eq!(request("GET", &format!("{url}zip?path="), &auth).0, 200);
 
+    // Protected WebDAV challenges OPTIONS and PROPFIND when unauthenticated.
+    assert_eq!(request("OPTIONS", dav, "").0, 401);
     assert_eq!(request("PROPFIND", dav, "Depth: 1\r\n").0, 401);
-    assert_eq!(request("OPTIONS", dav, "").0, 200);
+    assert_eq!(request("OPTIONS", dav, &auth).0, 200);
     assert_eq!(
         request("PROPFIND", dav, &format!("{auth}Depth: infinity\r\n")).0,
         403
     );
-    let (status, xml) = request("PROPFIND", dav, &format!("{auth}Depth: 1\r\n"));
+    let xml_probe = br#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>"#;
+    let (status, xml) = request_with_body(
+        "PROPFIND",
+        dav,
+        &format!("{cap_auth}Depth: 1\r\n"),
+        xml_probe,
+    );
     assert_eq!(status, 207);
     assert!(String::from_utf8(xml).unwrap().contains(item));
     let dav_file = format!("{dav}{item}");
     assert_eq!(request("GET", &dav_file, &auth), (200, b"Clutch".to_vec()));
     assert_eq!(request("DELETE", &dav_file, &auth).0, 405);
+    assert_eq!(request_with_body("PUT", &dav_file, &auth, b"nope").0, 405);
     assert_eq!(fs::read(file).unwrap(), b"Clutch");
 
     assert_eq!(host.execute(json!({"op":"list"}))[0]["id"], share["id"]);
@@ -200,44 +228,124 @@ fn protected_folder_and_webdav_stop_together() {
 }
 
 #[test]
-fn independent_links_enforce_their_own_permissions() {
+fn read_and_readwrite_links_enforce_their_own_permissions() {
     let dir = tempfile::TempDir::with_prefix("clutch").unwrap();
     let file = dir.path().join("hello.txt");
     fs::write(&file, b"hello").unwrap();
     let mut host = Host::start();
+
+    // Unprotected Read folder with WebDAV works passwordlessly via capability URL.
     let mut create = json!({
         "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":15,
-        "access":"browse", "protect":false, "dav":false, "confirmDrive":false
+        "access":"read", "protect":false, "dav":true, "confirmDrive":false
     });
-    let listing = host.execute(create.clone());
-    let browse = listing["url"].as_str().unwrap();
-    assert!(listing["password"].is_null() && listing["davUrl"].is_null());
-    create["dav"] = json!(true);
-    assert_eq!(host.send(create.clone())["ok"], false);
-    create["access"] = json!("archive");
-    let archive = host.execute(create.clone());
-    let url = archive["url"].as_str().unwrap();
-    let dav = archive["davUrl"].as_str().unwrap();
-    assert_ne!(url, browse);
-    assert_eq!(request("PROPFIND", dav, "Depth: 1\r\n").0, 401);
-    assert_eq!(request("GET", browse, "").0, 200);
-    for route in ["download?path=hello.txt", "zip?path="] {
-        assert!((400..500).contains(&request("GET", &format!("{browse}{route}"), "").0));
-    }
-    let (status, bytes) = request("GET", &format!("{url}zip?path="), "");
+    let readonly = host.execute(create.clone());
+    let read_url = readonly["url"].as_str().unwrap();
+    let read_dav = readonly["davUrl"].as_str().unwrap();
+    assert!(readonly["password"].is_null());
+    assert!(read_dav.contains("/s/") && read_dav.ends_with("/dav/"));
+    assert_eq!(request("GET", read_url, "").0, 200);
+    assert_eq!(request("PROPFIND", read_dav, "Depth: 1\r\n").0, 207);
+    assert_eq!(
+        request_with_body("PUT", &format!("{read_dav}new.txt"), "", b"blocked").0,
+        405
+    );
+    assert_eq!(
+        request_with_body(
+            "POST",
+            &format!("{read_url}mkdir?path="),
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            b"name=nope"
+        )
+        .0,
+        403
+    );
+
+    let (status, bytes) = request("GET", &format!("{read_url}zip?path="), "");
     assert_eq!(status, 200);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut contents = String::new();
-    let member = format!("{}/hello.txt", archive["name"].as_str().unwrap());
+    let member = format!("{}/hello.txt", readonly["name"].as_str().unwrap());
     zip.by_name(&member)
         .unwrap()
         .read_to_string(&mut contents)
         .unwrap();
     assert_eq!(contents, "hello");
 
+    // ReadWrite folder allows WebDAV PUT/MKCOL/MOVE/LOCK/DELETE and browser upload/mkdir/delete.
+    create["access"] = json!("readwrite");
+    let rw = host.execute(create.clone());
+    let rw_url = rw["url"].as_str().unwrap();
+    let rw_dav = rw["davUrl"].as_str().unwrap();
+    assert_ne!(rw_url, read_url);
+
+    assert_eq!(request("MKCOL", &format!("{rw_dav}sub"), "").0, 201);
+    assert_eq!(
+        request_with_body("PUT", &format!("{rw_dav}sub/item.txt"), "", b"written").0,
+        201
+    );
+    assert_eq!(
+        request("GET", &format!("{rw_dav}sub/item.txt"), ""),
+        (200, b"written".to_vec())
+    );
+    assert_eq!(request("LOCK", &format!("{rw_dav}sub/item.txt"), "").0, 200);
+    assert_eq!(
+        request(
+            "MOVE",
+            &format!("{rw_dav}sub/item.txt"),
+            &format!("Destination: {rw_dav}sub/moved.txt\r\n")
+        )
+        .0,
+        201
+    );
+    assert_eq!(request("DELETE", &format!("{rw_dav}sub"), "").0, 204);
+    assert!(!dir.path().join("sub").exists());
+
+    // Browser multipart upload & mkdir & delete.
+    let multipart = b"--bnd\r\nContent-Disposition: form-data; name=\"file\"; filename=\"up.txt\"\r\nContent-Type: text/plain\r\n\r\nuploaded-bytes\r\n--bnd--\r\n";
+    assert_eq!(
+        request_with_body(
+            "POST",
+            &format!("{rw_url}upload?path="),
+            "Content-Type: multipart/form-data; boundary=bnd\r\n",
+            multipart
+        )
+        .0,
+        303
+    );
+    assert_eq!(
+        fs::read(dir.path().join("up.txt")).unwrap(),
+        b"uploaded-bytes"
+    );
+    assert_eq!(
+        request_with_body(
+            "POST",
+            &format!("{rw_url}mkdir?path="),
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            b"name=created"
+        )
+        .0,
+        303
+    );
+    assert!(dir.path().join("created").is_dir());
+    assert_eq!(
+        request_with_body(
+            "POST",
+            &format!("{rw_url}delete?path="),
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            b"item=created"
+        )
+        .0,
+        303
+    );
+    assert!(!dir.path().join("created").exists());
+
+    // Single files only allow Read (no ReadWrite or WebDAV).
     create["path"] = json!(file);
-    create["access"] = json!("download");
+    create["access"] = json!("readwrite");
     create["dav"] = json!(false);
+    assert_eq!(host.send(create.clone())["ok"], false);
+    create["access"] = json!("read");
     let single = host.execute(create);
     let direct = format!("{}download?path=", single["url"].as_str().unwrap());
     assert_eq!(request("GET", &direct, ""), (200, b"hello".to_vec()));

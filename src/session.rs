@@ -11,18 +11,13 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
-    Browse,
-    Download,
-    Archive,
+    Read,
+    ReadWrite,
 }
 
 impl Access {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Browse => "browse",
-            Self::Download => "download",
-            Self::Archive => "archive",
-        }
+    pub fn can_write(self) -> bool {
+        matches!(self, Self::ReadWrite)
     }
 }
 
@@ -62,7 +57,7 @@ impl Share {
             access,
             protect,
             dav,
-            password: (protect || dav).then(secret::<12>).transpose()?,
+            password: protect.then(secret::<12>).transpose()?,
             cancel: CancellationToken::new(),
             downloads: AtomicU64::new(0),
             until: Instant::now() + ttl,
@@ -92,6 +87,18 @@ impl Share {
         format!("http://{}{}/", self.addr, self.base())
     }
 
+    pub fn dav_base(&self) -> String {
+        if self.protect {
+            "/dav".to_owned()
+        } else {
+            format!("{}/dav", self.base())
+        }
+    }
+
+    pub fn dav_url(&self) -> String {
+        format!("http://{}{}/", self.addr, self.dav_base())
+    }
+
     pub fn info(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
@@ -104,9 +111,9 @@ impl Share {
             "expires": self.expires.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
             "downloads": self.downloads.load(Ordering::Relaxed),
             "protect": self.protect,
-            "username": self.password.as_ref().map(|_| "guest"),
+            "username": self.password.as_ref().map(|_| "clutch"),
             "password": self.password,
-            "davUrl": self.dav.then(|| format!("http://{}/dav/", self.addr)),
+            "davUrl": self.dav.then(|| self.dav_url()),
         })
     }
 }
@@ -121,7 +128,7 @@ mod tests {
         let mut share = Share::new(
             Scope::open(dir.path()).unwrap(),
             "127.0.0.1:8888".parse().unwrap(),
-            Access::Download,
+            Access::Read,
             true,
             false,
             Duration::from_secs(90),

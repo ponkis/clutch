@@ -199,3 +199,52 @@ fn archive_propagates_an_interrupted_output() -> io::Result<()> {
     assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     Ok(())
 }
+
+#[test]
+fn confined_writes_enforce_scope_boundaries() -> io::Result<()> {
+    use std::io::Write;
+    let dir = tempdir()?;
+    let shared = dir.path().join("shared");
+    fs::create_dir(&shared)?;
+    let scope = Scope::open(&shared)?;
+
+    let (mut file, existed) = scope.write_file("hello.txt")?;
+    assert!(!existed);
+    file.write_all(b"first")?;
+    drop(file);
+
+    let (mut file, existed) = scope.write_file("hello.txt")?;
+    assert!(existed);
+    file.write_all(b"second")?;
+    drop(file);
+    assert_eq!(fs::read(shared.join("hello.txt"))?, b"second");
+
+    let (name, mut unique) = scope.create_unique_file("", "hello.txt")?;
+    assert_eq!(name, "hello (1).txt");
+    unique.write_all(b"copy")?;
+    drop(unique);
+
+    scope.create_dir("sub")?;
+    assert!(scope.create_dir("sub").is_err());
+    assert!(!scope.rename("hello (1).txt", "sub/moved.txt", false)?);
+    assert!(scope.rename("hello.txt", "sub/moved.txt", false).is_err());
+    assert!(scope.rename("hello.txt", "sub/moved.txt", true)?);
+    assert_eq!(fs::read(shared.join("sub/moved.txt"))?, b"second");
+
+    assert!(!scope.copy_item("sub/moved.txt", "cloned.txt", false)?);
+    assert_eq!(fs::read(shared.join("cloned.txt"))?, b"second");
+
+    scope.remove("sub")?;
+    assert!(!shared.join("sub").exists());
+
+    for bad in ["", "..", "../escape.txt", ".secret", "CON.txt", "a:b"] {
+        assert!(scope.write_file(bad).is_err(), "write_file({bad:?})");
+        assert!(scope.create_dir(bad).is_err(), "create_dir({bad:?})");
+        assert!(scope.remove(bad).is_err(), "remove({bad:?})");
+    }
+
+    let single = Scope::open(&shared.join("cloned.txt"))?;
+    assert!(single.write_file("other.txt").is_err());
+    assert!(single.remove("").is_err());
+    Ok(())
+}
