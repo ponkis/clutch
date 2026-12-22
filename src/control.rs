@@ -3,15 +3,17 @@ use crate::{
     files::Scope,
     http,
     localsend::{BoundLocalSend, DEFAULT_PORT},
-    session::{Access, secret},
+    names,
+    session::{Access, WebLocale, pin8},
 };
 use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr},
     path::PathBuf,
-    sync::{Arc, Weak},
+    sync::{Arc, RwLock, Weak},
     time::Duration,
 };
 use tokio::net::TcpListener;
@@ -20,6 +22,12 @@ use tokio::net::TcpListener;
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
     Networks,
+    SessionInfo,
+    SetLocale {
+        lang: String,
+        #[serde(default)]
+        strings: HashMap<String, String>,
+    },
     Create {
         #[serde(default)]
         path: Option<PathBuf>,
@@ -82,14 +90,29 @@ fn networks() -> Vec<Value> {
     result
 }
 
-#[derive(Default)]
 pub struct Host {
     // The listener owns its share. Expiration releases file handles even
     // if the desktop doesn't poll again.
     shares: Vec<Weak<Share>>,
+    device_name: String,
+    locale: Arc<RwLock<WebLocale>>,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Host {
+    pub fn new() -> Self {
+        Self {
+            shares: Vec::new(),
+            device_name: names::generate_device_name(),
+            locale: Arc::new(RwLock::new(WebLocale::default())),
+        }
+    }
+
     pub async fn execute(&mut self, input: &str) -> Value {
         self.shares
             .retain(|weak| weak.upgrade().is_some_and(|share| share.active()));
@@ -112,6 +135,15 @@ impl Host {
     async fn handle(&mut self, command: Command) -> Result<Value, &'static str> {
         match command {
             Command::Networks => Ok(json!(networks())),
+            Command::SessionInfo => Ok(json!({
+                "deviceName": self.device_name,
+            })),
+            Command::SetLocale { lang, strings } => {
+                if let Ok(mut guard) = self.locale.write() {
+                    *guard = WebLocale::new(lang, strings);
+                }
+                Ok(Value::Null)
+            }
             Command::List => Ok(self
                 .shares
                 .iter()
@@ -219,9 +251,9 @@ impl Host {
                         "LocalSend isn't available for entire drives. Select specific files or folders.",
                     );
                 }
-                let password = protect.then(secret::<12>).transpose()?;
+                let pin = protect.then(pin8).transpose()?;
                 let bound_ls = if local_send {
-                    Some(BoundLocalSend::bind(ip).await?)
+                    Some(BoundLocalSend::bind(ip, self.device_name.clone()).await?)
                 } else {
                     None
                 };
@@ -234,7 +266,14 @@ impl Host {
                 let ttl = Duration::from_secs(u64::from(minutes) * 60);
                 let ls_handle = bound_ls.as_ref().map(|b| b.handle.clone());
                 let share = Arc::new(Share::new(
-                    scope, addr, access, protect, password, ls_handle, ttl,
+                    scope,
+                    addr,
+                    access,
+                    protect,
+                    pin,
+                    ls_handle,
+                    self.locale.clone(),
+                    ttl,
                 )?);
                 if let Some(ls) = bound_ls {
                     ls.spawn(share.clone());

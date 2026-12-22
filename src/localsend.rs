@@ -145,6 +145,7 @@ struct TransferState {
     files_sent: usize,
     bytes_total: u64,
     bytes_sent: u64,
+    current_file: Option<String>,
     message: String,
 }
 
@@ -165,6 +166,7 @@ impl TransferState {
             "filesSent": self.files_sent,
             "bytesTotal": self.bytes_total,
             "bytesSent": self.bytes_sent,
+            "currentFile": self.current_file,
             "message": self.message,
         })
     }
@@ -298,23 +300,6 @@ fn generate_tls(ip: Ipv4Addr) -> Result<(TlsAcceptor, TlsConnector, String), &'s
     ))
 }
 
-fn device_alias() -> String {
-    let host = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_default();
-    let clean: String = host
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(22)
-        .collect();
-    if clean.is_empty() {
-        "Clutch".to_owned()
-    } else {
-        format!("Clutch ({clean})")
-    }
-}
-
 fn localsend_mime(name: &str) -> &'static str {
     let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
@@ -385,7 +370,7 @@ pub struct BoundLocalSend {
 }
 
 impl BoundLocalSend {
-    pub async fn bind(ip: Ipv4Addr) -> Result<Self, &'static str> {
+    pub async fn bind(ip: Ipv4Addr, alias: String) -> Result<Self, &'static str> {
         let (acceptor, connector, fingerprint) = generate_tls(ip)?;
         let listener = match TcpListener::bind((ip, DEFAULT_PORT)).await {
             Ok(l) => l,
@@ -399,7 +384,7 @@ impl BoundLocalSend {
         let (announce_tx, announce_rx) = mpsc::channel(8);
         let handle = Arc::new(LocalSendHandle {
             addr,
-            alias: device_alias(),
+            alias,
             fingerprint,
             ip,
             connector,
@@ -583,6 +568,7 @@ impl LocalSendHandle {
                 files_sent: 0,
                 bytes_total: 0,
                 bytes_sent: 0,
+                current_file: None,
                 message: format!("Waiting for {} to accept…", peer.alias),
             };
         }
@@ -801,6 +787,7 @@ async fn run_push_transfer(
         }
         {
             let mut st = handle.transfer.write().await;
+            st.current_file = Some(item.file_name.clone());
             st.message = format!(
                 "Sending {} of {} ({})…",
                 idx + 1,
@@ -1210,14 +1197,43 @@ struct LsQuery {
     token: Option<String>,
 }
 
-fn pin_matches(share: &Share, provided: Option<&str>) -> bool {
-    let Some(expected) = &share.password else {
-        return true;
+async fn verify_pin(
+    share: &Share,
+    peer_ip: IpAddr,
+    provided: Option<&str>,
+) -> Result<(), StatusCode> {
+    let Some(expected) = &share.pin else {
+        return Ok(());
     };
-    let Some(given) = provided else {
-        return false;
+    if let Ok(mut throttle) = share.pin_throttle.lock()
+        && throttle.is_locked(peer_ip)
+    {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let Some(raw) = provided else {
+        return Err(StatusCode::UNAUTHORIZED);
     };
-    bool::from(expected.as_bytes().ct_eq(given.as_bytes()))
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if bool::from(expected.as_bytes().ct_eq(cleaned.as_bytes())) {
+        if let Ok(mut throttle) = share.pin_throttle.lock() {
+            throttle.record_success(peer_ip);
+        }
+        return Ok(());
+    }
+    time::sleep(Duration::from_millis(250)).await;
+    let locked = share
+        .pin_throttle
+        .lock()
+        .map(|mut throttle| throttle.record_failure(peer_ip))
+        .unwrap_or(false);
+    Err(if locked {
+        StatusCode::TOO_MANY_REQUESTS
+    } else {
+        StatusCode::UNAUTHORIZED
+    })
 }
 
 fn json_response(status: StatusCode, value: Value) -> Response {
@@ -1273,8 +1289,8 @@ async fn route_server(
             json_response(StatusCode::OK, json!(handle.info_dto()))
         }
         (Method::POST, "/api/localsend/v2/prepare-download") => {
-            if !pin_matches(&share, query.pin.as_deref()) {
-                return StatusCode::UNAUTHORIZED.into_response();
+            if let Err(status) = verify_pin(&share, peer_ip, query.pin.as_deref()).await {
+                return status.into_response();
             }
             let enum_share = share.clone();
             let Ok(Ok(items)) =
@@ -1354,8 +1370,8 @@ async fn route_server(
             if !share.access.can_write() || !share.scope.is_dir() || share.scope.is_bundle() {
                 return StatusCode::FORBIDDEN.into_response();
             }
-            if !pin_matches(&share, query.pin.as_deref()) {
-                return StatusCode::UNAUTHORIZED.into_response();
+            if let Err(status) = verify_pin(&share, peer_ip, query.pin.as_deref()).await {
+                return status.into_response();
             }
             let Ok(raw) = read_body_limited(body, MAX_JSON_BYTES).await else {
                 return StatusCode::BAD_REQUEST.into_response();

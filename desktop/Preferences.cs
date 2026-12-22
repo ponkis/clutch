@@ -1,6 +1,4 @@
-using Microsoft.Win32;
 using System.Text.Json;
-using Windows.Management.Deployment;
 
 namespace Clutch;
 
@@ -35,10 +33,17 @@ internal sealed record Preferences(
     CategoryDefaults? Images = null,
     CategoryDefaults? Media = null,
     CategoryDefaults? Files = null,
-    CategoryDefaults? Drives = null)
+    CategoryDefaults? Drives = null,
+    string Theme = "system",
+    string AccentMode = "system",
+    string? AccentColor = null,
+    string Language = "en",
+    bool Animations = true)
 {
-    private static readonly string Config = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch", "settings.json");
+    public static string SettingsDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch");
+
+    public static string ConfigPath => Path.Combine(SettingsDirectory, "settings.json");
 
     public static CategoryDefaults DefaultFolders { get; } = new(60, "read", false, false);
     public static CategoryDefaults DefaultImages { get; } = new(30, "read", false, false);
@@ -66,45 +71,85 @@ internal sealed record Preferences(
         _ => this
     };
 
-    public Preferences Normalized() => new(
-        Turbo,
-        Ip,
-        For(ShareCategory.Folder),
-        For(ShareCategory.Image),
-        For(ShareCategory.Media),
-        For(ShareCategory.File),
-        For(ShareCategory.Drive));
+    public static string NormalizeTheme(string? value) =>
+        value?.Trim().ToLowerInvariant() switch
+        {
+            "dark" => "dark",
+            "light" => "light",
+            _ => "system"
+        };
 
-    public static Preferences Read()
+    public static string NormalizeAccentMode(string? value, string? accentColor)
     {
+        bool hasColor = AccentPalette.NormalizeHex(accentColor) != null;
+        return string.Equals(value?.Trim(), "custom", StringComparison.OrdinalIgnoreCase) && hasColor
+            ? "custom"
+            : "system";
+    }
+
+    public static string NormalizeLanguage(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "en" : value.Trim();
+
+    public Preferences Normalized()
+    {
+        string? hex = AccentPalette.NormalizeHex(AccentColor);
+        return new(
+            Turbo,
+            Ip,
+            For(ShareCategory.Folder),
+            For(ShareCategory.Image),
+            For(ShareCategory.Media),
+            For(ShareCategory.File),
+            For(ShareCategory.Drive),
+            NormalizeTheme(Theme),
+            NormalizeAccentMode(AccentMode, hex),
+            hex,
+            NormalizeLanguage(Language),
+            Animations);
+    }
+
+    public static Preferences Read(string? path = null)
+    {
+        string target = path ?? ConfigPath;
         try
         {
-            string raw = File.ReadAllText(Config);
-            using var doc = JsonDocument.Parse(raw);
-            var root = doc.RootElement;
-            // Migrate legacy flat preferences (Minutes/Access/Protect/Dav at root).
-            if (root.TryGetProperty("Minutes", out var minsProp) && !root.TryGetProperty("Folders", out _))
-            {
-                int minutes = minsProp.TryGetInt32(out int m) && m is > 0 and <= 10080 ? m : 60;
-                bool protect = root.TryGetProperty("Protect", out var p) && p.ValueKind == JsonValueKind.True;
-                bool localSend = (root.TryGetProperty("LocalSend", out var l) && l.ValueKind == JsonValueKind.True)
-                    || (root.TryGetProperty("Smb", out var s) && s.ValueKind == JsonValueKind.True)
-                    || (root.TryGetProperty("Dav", out var d) && d.ValueKind == JsonValueKind.True);
-                bool turbo = root.TryGetProperty("Turbo", out var t) && t.ValueKind == JsonValueKind.True;
-                string? ip = root.TryGetProperty("Ip", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
-                var folderDef = new CategoryDefaults(minutes, "read", protect, localSend);
-                var fileDef = new CategoryDefaults(minutes, "read", protect, localSend);
-                return new Preferences(turbo, ip, folderDef, fileDef, fileDef, fileDef, folderDef with { Protect = true, LocalSend = false }).Normalized();
-            }
-            var value = JsonSerializer.Deserialize<Preferences>(raw);
-            if (value != null)
-            {
-                // Migrate legacy "Smb"/"Dav" fields on category objects into "LocalSend" when absent.
-                var folders = MigrateLegacyProtocol(root, "Folders", value.Folders ?? DefaultFolders);
-                return (value with { Folders = folders }).Normalized();
-            }
+            string raw = File.ReadAllText(target);
+            return Parse(raw);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        return new Preferences().Normalized();
+    }
+
+    internal static Preferences Parse(string raw)
+    {
+        using var doc = JsonDocument.Parse(raw);
+        var root = doc.RootElement;
+        // Migrate legacy flat preferences (Minutes/Access/Protect/Dav at root).
+        if (root.TryGetProperty("Minutes", out var minsProp) && !root.TryGetProperty("Folders", out _))
+        {
+            int minutes = minsProp.TryGetInt32(out int m) && m is > 0 and <= 10080 ? m : 60;
+            bool protect = root.TryGetProperty("Protect", out var p) && p.ValueKind == JsonValueKind.True;
+            bool localSend = (root.TryGetProperty("LocalSend", out var l) && l.ValueKind == JsonValueKind.True)
+                || (root.TryGetProperty("Smb", out var s) && s.ValueKind == JsonValueKind.True)
+                || (root.TryGetProperty("Dav", out var d) && d.ValueKind == JsonValueKind.True);
+            bool turbo = root.TryGetProperty("Turbo", out var t) && t.ValueKind == JsonValueKind.True;
+            string? ip = root.TryGetProperty("Ip", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
+            var folderDef = new CategoryDefaults(minutes, "read", protect, localSend);
+            var fileDef = new CategoryDefaults(minutes, "read", protect, localSend);
+            return new Preferences(turbo, ip, folderDef, fileDef, fileDef, fileDef, folderDef with { Protect = true, LocalSend = false }).Normalized();
+        }
+
+        var value = JsonSerializer.Deserialize<Preferences>(raw);
+        if (value != null)
+        {
+            // Older settings.json files omit Animations; default it to true when absent.
+            bool animations = root.TryGetProperty("Animations", out var animProp)
+                ? animProp.ValueKind != JsonValueKind.False
+                : true;
+            // Migrate legacy "Smb"/"Dav" fields on category objects into "LocalSend" when absent.
+            var folders = MigrateLegacyProtocol(root, "Folders", value.Folders ?? DefaultFolders);
+            return (value with { Folders = folders, Animations = animations }).Normalized();
+        }
         return new Preferences().Normalized();
     }
 
@@ -121,11 +166,12 @@ internal sealed record Preferences(
         return current;
     }
 
-    public void Save()
+    public void Save(string? path = null)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Config)!);
-        File.WriteAllText(Config + ".tmp", JsonSerializer.Serialize(Normalized()));
-        File.Move(Config + ".tmp", Config, true);
+        string target = path ?? ConfigPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target + ".tmp", JsonSerializer.Serialize(Normalized()));
+        File.Move(target + ".tmp", target, true);
     }
 }
 
@@ -160,21 +206,21 @@ internal static class ShareCategories
 
     public static string Title(ShareCategory category) => category switch
     {
-        ShareCategory.Folder => "Folders",
-        ShareCategory.Image => "Images",
-        ShareCategory.Media => "Media",
-        ShareCategory.File => "Files",
-        ShareCategory.Drive => "Drives",
-        _ => "Files"
+        ShareCategory.Folder => Loc.Get("CatFolders"),
+        ShareCategory.Image => Loc.Get("CatImages"),
+        ShareCategory.Media => Loc.Get("CatMedia"),
+        ShareCategory.File => Loc.Get("CatFiles"),
+        ShareCategory.Drive => Loc.Get("CatDrives"),
+        _ => Loc.Get("CatFiles")
     };
 
     public static string Subtitle(ShareCategory category) => category switch
     {
-        ShareCategory.Folder => "Expiration, Read or Read & write permissions, password, and LocalSend.",
-        ShareCategory.Image => "Defaults for photos and image files (.jpg, .png, .webp, .heic, and more).",
-        ShareCategory.Media => "Defaults for video and audio files (.mp4, .mov, .mp3, .wav, and more).",
-        ShareCategory.File => "Fallback defaults for documents, archives, and all other files.",
-        ShareCategory.Drive => "Defaults when sharing an entire local drive.",
+        ShareCategory.Folder => Loc.Get("CatFoldersHint"),
+        ShareCategory.Image => Loc.Get("CatImagesHint"),
+        ShareCategory.Media => Loc.Get("CatMediaHint"),
+        ShareCategory.File => Loc.Get("CatFilesHint"),
+        ShareCategory.Drive => Loc.Get("CatDrivesHint"),
         _ => ""
     };
 
@@ -187,123 +233,4 @@ internal static class ShareCategories
         ShareCategory.Drive => "\uEDA2",
         _ => "\uE8A5"
     };
-}
-
-internal static class ExplorerMenu
-{
-    private const string PackageName = "Clutch.ContextMenu";
-    private static readonly string[] Classes = ["*", "Directory", "Drive"];
-    private static string Key(string type) => $@"Software\Classes\{type}\shell\Clutch.Share";
-    // A quoted drive root ends in backslash. Pass a final marker inside the
-    // quotes so Windows never interprets that backslash as a quote escape.
-    private static string Command => $"\"{Environment.ProcessPath}\" --explorer \"%1|\"";
-
-    public static bool LegacyEnabled => Classes.All(type =>
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(Key(type) + @"\command");
-        return string.Equals(key?.GetValue(null) as string, Command, StringComparison.OrdinalIgnoreCase);
-    });
-
-    public static bool ModernEnabled
-    {
-        get
-        {
-            try
-            {
-                var pm = new PackageManager();
-                return pm.FindPackagesForUser("").Any(p => p.Id.Name == PackageName);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-    }
-
-    public static bool Enabled => ModernEnabled || LegacyEnabled;
-
-    private static void DeleteLegacyKeys()
-    {
-        foreach (string type in Classes)
-            Registry.CurrentUser.DeleteSubKeyTree(Key(type), false);
-    }
-
-    private static void WriteLegacyKeys()
-    {
-        foreach (string type in Classes)
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(Key(type));
-            key.SetValue(null, "Share with Clutch");
-            key.SetValue("Icon", $"\"{Environment.ProcessPath}\",0");
-            key.SetValue("MultiSelectModel", "Single");
-            using var command = key.CreateSubKey("command");
-            command.SetValue(null, Command);
-        }
-    }
-
-    /// <summary>
-    /// Windows 11 automatically shows sparse package IExplorerCommand verbs in both the
-    /// modern menu and "Show more options". Clean up redundant legacy registry entries if
-    /// an earlier version wrote both.
-    /// </summary>
-    public static void DeduplicateLegacyIfModernActive()
-    {
-        try
-        {
-            if (ModernEnabled && LegacyEnabled)
-                DeleteLegacyKeys();
-        }
-        catch { }
-    }
-
-    /// <summary>
-    /// Registers or unregisters the File Explorer context menu. Prefers the Windows 11
-    /// top-level IExplorerCommand sparse package (which covers both modern and classic menus
-    /// with a single entry) and falls back to legacy registry keys when Developer Mode is off.
-    /// </summary>
-    public static async Task<string> SetEnabledAsync(bool enabled)
-    {
-        string manifest = Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml");
-        var pm = new PackageManager();
-        if (!enabled)
-        {
-            DeleteLegacyKeys();
-            foreach (var pkg in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
-            {
-                var op = await pm.RemovePackageAsync(pkg.Id.FullName);
-                if (op.ExtendedErrorCode != null) throw op.ExtendedErrorCode;
-            }
-            return "File Explorer menu disabled";
-        }
-
-        if (File.Exists(manifest))
-        {
-            try
-            {
-                // Remove any prior registration pointing at an old folder before re-registering.
-                foreach (var existing in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
-                    await pm.RemovePackageAsync(existing.Id.FullName);
-
-                var options = new RegisterPackageOptions
-                {
-                    ExternalLocationUri = new Uri(AppContext.BaseDirectory),
-                    DeveloperMode = true,
-                    AllowUnsigned = true
-                };
-                var result = await pm.RegisterPackageByUriAsync(new Uri(manifest), options);
-                if (result.ExtendedErrorCode != null) throw result.ExtendedErrorCode;
-                // Remove legacy keys so "Show more options" never shows a duplicate entry.
-                DeleteLegacyKeys();
-                return "Windows 11 File Explorer menu enabled";
-            }
-            catch (Exception)
-            {
-                WriteLegacyKeys();
-                return "Enabled under Show more options (turn on Windows Developer Mode for the top-level menu)";
-            }
-        }
-
-        WriteLegacyKeys();
-        return "File Explorer menu enabled (classic menu)";
-    }
 }

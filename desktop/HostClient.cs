@@ -6,22 +6,25 @@ namespace Clutch;
 
 internal sealed record Network(string Ip, string Name)
 {
-    public override string ToString() => $"{Name}   ·   {Ip}";
+    public string DisplayName => Ip == "127.0.0.1" ? Loc.Get("ThisPcOnly") : Name;
+    public override string ToString() => $"{DisplayName}   ·   {Ip}";
 }
 
 internal sealed record Share(string Id, string Name, string Path, string Url, bool Directory,
     bool Drive, bool Bundle, int Count, string Access, long Expires, ulong Downloads, bool Protect,
-    string? Username, string? Password, bool LocalSend, int? LocalSendPort, string? LocalSendAlias,
+    string? Pin, bool LocalSend, int? LocalSendPort, string? LocalSendAlias,
     string? LocalSendAddr)
 {
     public DateTimeOffset End => DateTimeOffset.FromUnixTimeSeconds(Expires).ToLocalTime();
 }
 
+internal sealed record SessionInfo(string DeviceName);
+
 internal sealed record LocalSendPeer(string Fingerprint, string Alias, string? DeviceModel,
     string DeviceType, string Ip, int Port, string Protocol, bool Download);
 
 internal sealed record LocalSendTransfer(string Status, string? PeerFingerprint, string? PeerAlias,
-    int FilesTotal, int FilesSent, ulong BytesTotal, ulong BytesSent, string Message);
+    int FilesTotal, int FilesSent, ulong BytesTotal, ulong BytesSent, string? CurrentFile, string Message);
 
 internal sealed record LocalSendSnapshot(string Alias, string Addr, int Port,
     LocalSendPeer[] Devices, LocalSendTransfer Transfer);
@@ -47,7 +50,19 @@ internal sealed class HostClient : IDisposable
             StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = new UTF8Encoding(false)
         };
-        return Process.Start(start) ?? throw new IOException("Could not start the transfer service.");
+        return Process.Start(start) ?? throw new IOException(Loc.Get("ErrServiceStart"));
+    }
+
+    private async Task<T> SendCoreAsync<T>(Process active, object command)
+    {
+        await active.StandardInput.WriteLineAsync(JsonSerializer.Serialize(command, json));
+        string? line = await active.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        if (line is null) throw new IOException(Loc.Get("ErrServiceDisconnected"));
+        using var reply = JsonDocument.Parse(line);
+        var result = reply.RootElement;
+        if (!result.GetProperty("ok").GetBoolean())
+            throw new InvalidOperationException(result.GetProperty("error").GetString());
+        return result.GetProperty("data").Deserialize<T>(json)!;
     }
 
     public async Task<T> Send<T>(object command)
@@ -59,23 +74,43 @@ internal sealed class HostClient : IDisposable
             {
                 process.Dispose();
                 process = null;
-                throw new IOException("The transfer service stopped. All links have closed.");
+                throw new IOException(Loc.Get("ErrServiceStopped"));
             }
+            bool freshlyLaunched = process is null;
             process ??= Launch();
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(command, json));
-            string? line = await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            if (line is null) throw new IOException("The transfer service disconnected.");
-            using var reply = JsonDocument.Parse(line);
-            var result = reply.RootElement;
-            if (!result.GetProperty("ok").GetBoolean())
-                throw new InvalidOperationException(result.GetProperty("error").GetString());
-            return result.GetProperty("data").Deserialize<T>(json)!;
+            if (freshlyLaunched)
+            {
+                await SendCoreAsync<object?>(process, new
+                {
+                    op = "setLocale",
+                    lang = Loc.CurrentCode,
+                    strings = Loc.GetWebStrings()
+                });
+            }
+            return await SendCoreAsync<T>(process, command);
         }
         catch (TimeoutException)
         {
             Dispose();
-            throw new IOException("The transfer service stopped responding. All links have closed.");
+            throw new IOException(Loc.Get("ErrServiceTimeout"));
         }
+        finally { gate.Release(); }
+    }
+
+    public async Task SyncLocaleAsync()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (process is null || process.HasExited) return;
+            await SendCoreAsync<object?>(process, new
+            {
+                op = "setLocale",
+                lang = Loc.CurrentCode,
+                strings = Loc.GetWebStrings()
+            });
+        }
+        catch { }
         finally { gate.Release(); }
     }
 

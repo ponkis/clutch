@@ -91,5 +91,12 @@
         <path d="M17 18L46 47"/>
       </g>
     </symbol>
+    <symbol id="lock" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="29" fill="#e4ebff"/>
+      <path d="M23 29V24a9 9 0 0 1 18 0v5" fill="none" stroke="#2559ed" stroke-width="4" stroke-linecap="round"/>
+      <rect x="19" y="29" width="26" height="19" rx="5" fill="#2559ed"/>
+      <circle cx="32" cy="37.5" r="2.6" fill="white"/>
+      <path d="M32 39.5v3.8" stroke="white" stroke-width="2.6" stroke-linecap="round"/>
+    </symbol>
   </defs>
 </svg>

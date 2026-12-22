@@ -146,10 +146,10 @@ pub async fn serve_file(
     })
     .await;
     let Ok(Ok((file, name, size, modified))) = opened else {
-        return missing();
+        return missing(&share.current_locale());
     };
     if !share.active() {
-        return missing();
+        return missing(&share.current_locale());
     }
     let (content_type, disposition, count_download) = match mode {
         ServeMode::Download => ("application/octet-stream", Some(attachment(&name)), true),
@@ -182,7 +182,7 @@ pub async fn serve_file(
                 .into_response();
         };
         if file.seek(io::SeekFrom::Start(start)).await.is_err() {
-            return missing();
+            return missing(&share.current_locale());
         }
         response = response
             .status(StatusCode::PARTIAL_CONTENT)
@@ -441,10 +441,10 @@ pub async fn archive(share: Arc<Share>, relative: String, method: Method) -> Res
     let Ok((Ok(entry), relative)) =
         tokio::task::spawn_blocking(move || (source.scope.entry(&relative), relative)).await
     else {
-        return missing();
+        return missing(&share.current_locale());
     };
     if !entry.is_dir || !share.active() {
-        return missing();
+        return missing(&share.current_locale());
     }
     let body = if method == Method::HEAD {
         Body::empty()

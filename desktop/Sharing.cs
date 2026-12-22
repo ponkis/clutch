@@ -14,17 +14,35 @@ namespace Clutch;
 public sealed partial class MainWindow
 {
     private static readonly int[] Durations = [5, 15, 30, 60, 240, 1440, 10080];
-    private static readonly string[] Labels = ["5 minutes", "15 minutes", "30 minutes", "1 hour", "4 hours", "1 day", "7 days"];
     private static readonly string[] Permissions = ["read", "readwrite"];
-    private static readonly string[] PermissionLabels = ["Read", "Read & write"];
     private string[] sources = [];
     private bool directory, drive, bundle;
-    private bool passwordVisible = true;
+    private bool pinVisible = true;
     private bool showingLocalSend;
     private bool pollingLocalSend;
     private bool promptingPin;
     private string lastRenderedPeersKey = "";
     private string lastTransferNoticeKey = "";
+
+    private static string[] GetDurationLabels() =>
+    [
+        Loc.Get("Duration5Min"),
+        Loc.Get("Duration15Min"),
+        Loc.Get("Duration30Min"),
+        Loc.Get("Duration1Hour"),
+        Loc.Get("Duration4Hours"),
+        Loc.Get("Duration1Day"),
+        Loc.Get("Duration7Days")
+    ];
+
+    private static string[] GetPermissionLabels() =>
+    [
+        Loc.Get("SummaryRead"),
+        Loc.Get("SummaryReadWrite")
+    ];
+
+    private static string FormatPin(string raw) =>
+        raw.Length == 8 ? $"{raw[..4]} {raw[4..]}" : raw;
 
     private async Task Configure(string[] rawPaths, bool fromExplorer = false)
     {
@@ -33,15 +51,15 @@ public sealed partial class MainWindow
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
             if (!Path.IsPathFullyQualified(raw) || raw.StartsWith(@"\\", StringComparison.Ordinal))
-                throw new InvalidOperationException("Select local files, folders, or drives.");
+                throw new InvalidOperationException(Loc.Get("ErrSelectLocal"));
             string full = Path.GetFullPath(raw);
             if (!Directory.Exists(full) && !File.Exists(full))
-                throw new FileNotFoundException($"Item isn't available: {raw}");
+                throw new FileNotFoundException(Loc.Get("ErrItemUnavailable", raw));
             if (!resolved.Contains(full, StringComparer.OrdinalIgnoreCase))
                 resolved.Add(full);
         }
         if (resolved.Count == 0)
-            throw new InvalidOperationException("Select at least one local file, folder, or drive.");
+            throw new InvalidOperationException(Loc.Get("ErrSelectAtLeastOne"));
 
         sources = [.. resolved];
         bundle = sources.Length > 1;
@@ -53,20 +71,25 @@ public sealed partial class MainWindow
             : ShareCategories.Classify(first, directory, drive);
         var defaults = settings.For(category);
 
-        string heroTitle = bundle ? $"Share {sources.Length} items" : drive ? "Share drive" : directory ? "Share folder" : "Share file";
+        string heroTitle = bundle
+            ? Loc.Get("ShareItemsTitle", sources.Length)
+            : drive ? Loc.Get("ShareDriveTitle")
+            : directory ? Loc.Get("ShareFolderTitle")
+            : Loc.Get("ShareFileTitle");
         SourceIcon.Glyph = bundle ? "\uE8F1" : ShareCategories.Glyph(category);
         SourceName.Text = bundle
-            ? $"{sources.Length} selected items"
-            : drive ? $"Drive {first[0]}" : Path.GetFileName(Path.TrimEndingDirectorySeparator(first));
+            ? Loc.Get("SelectedItemsName", sources.Length)
+            : drive ? Loc.Get("DriveName", first[0]) : Path.GetFileName(Path.TrimEndingDirectorySeparator(first));
         SourcePath.Text = bundle
-            ? string.Join(", ", sources.Take(3).Select(p => Path.GetFileName(Path.TrimEndingDirectorySeparator(p)))) + (sources.Length > 3 ? $" +{sources.Length - 3} more" : "")
+            ? string.Join(", ", sources.Take(3).Select(p => Path.GetFileName(Path.TrimEndingDirectorySeparator(p))))
+              + (sources.Length > 3 ? $" {Loc.Get("MoreCount", sources.Length - 3)}" : "")
             : first;
-        SourceCategoryText.Text = bundle ? "Batch" : ShareCategories.Title(category);
+        SourceCategoryText.Text = bundle ? Loc.Get("CategoryBatch") : ShareCategories.Title(category);
 
         ConfirmDrive.Visibility = When(drive);
         ConfirmDrive.IsChecked = false;
 
-        Lifetime.ItemsSource = (string[])[.. Labels, "Custom date"];
+        Lifetime.ItemsSource = (string[])[.. GetDurationLabels(), Loc.Get("CustomDate")];
         int index = Array.IndexOf(Durations, defaults.Minutes);
         Lifetime.SelectedIndex = index < 0 ? 3 : index;
         var tomorrow = DateTimeOffset.Now.AddDays(1);
@@ -77,15 +100,16 @@ public sealed partial class MainWindow
 
         bool allowWrite = directory && !bundle;
         AccessCard.Visibility = When(allowWrite);
+        Access.ItemsSource = GetPermissionLabels();
         Access.SelectedIndex = allowWrite && defaults.Access == "readwrite" ? 1 : 0;
         UpdateAccessHint();
 
         Protect.IsOn = defaults.Protect;
-        ProtectState.Text = Protect.IsOn ? "On" : "Off";
+        ProtectState.Text = Protect.IsOn ? Loc.Get("On") : Loc.Get("Off");
 
         LocalSendCard.Visibility = When(!drive);
         LocalSend.IsOn = !drive && defaults.LocalSend;
-        LocalSendState.Text = LocalSend.IsOn ? "On" : "Off";
+        LocalSendState.Text = LocalSend.IsOn ? Loc.Get("On") : Loc.Get("Off");
 
         Networks.ItemsSource = null;
         SetHero([(heroTitle, null)], showBack: true, pinCompose: true);
@@ -96,9 +120,9 @@ public sealed partial class MainWindow
         var saved = choices.FirstOrDefault(network => network.Ip == settings.Ip);
         Networks.SelectedItem = saved ?? choices.FirstOrDefault();
         if (saved == null && settings.Ip != null)
-            Message("Your saved network is unavailable. Check the connection before sharing.", InfoBarSeverity.Warning);
+            Message(Loc.Get("WarnSavedNetworkUnavailable"), InfoBarSeverity.Warning);
         else if (saved == null && choices.Length == 1)
-            Message("No private IPv4 network found. This link will only work on this PC.", InfoBarSeverity.Warning);
+            Message(Loc.Get("WarnNoPrivateNetwork"), InfoBarSeverity.Warning);
         else if (saved != null && fromExplorer && settings.Turbo && !drive)
             await Create(autoCopy: true);
     }
@@ -109,18 +133,18 @@ public sealed partial class MainWindow
     {
         if (AccessHint == null) return;
         AccessHint.Text = Access.SelectedIndex == 1
-            ? "Recipients can browse, download, upload, create folders, and delete items."
-            : "Recipients can browse, preview, and download files or folder ZIPs.";
+            ? Loc.Get("PermissionsReadWriteHint")
+            : Loc.Get("PermissionsReadHint");
     }
 
     private void Protect_Toggled(object sender, RoutedEventArgs e)
     {
-        if (ProtectState != null) ProtectState.Text = Protect.IsOn ? "On" : "Off";
+        if (ProtectState != null) ProtectState.Text = Protect.IsOn ? Loc.Get("On") : Loc.Get("Off");
     }
 
     private void LocalSend_Toggled(object sender, RoutedEventArgs e)
     {
-        if (LocalSendState != null) LocalSendState.Text = LocalSend.IsOn ? "On" : "Off";
+        if (LocalSendState != null) LocalSendState.Text = LocalSend.IsOn ? Loc.Get("On") : Loc.Get("Off");
     }
 
     private void Lifetime_Changed(object sender, SelectionChangedEventArgs e)
@@ -132,13 +156,13 @@ public sealed partial class MainWindow
     {
         int index = Lifetime.SelectedIndex;
         if (index >= 0 && index < Durations.Length) return Durations[index];
-        if (ExpiryDay.Date is not { } day) throw new InvalidOperationException("Select an expiration date.");
+        if (ExpiryDay.Date is not { } day) throw new InvalidOperationException(Loc.Get("ErrSelectExpiryDate"));
         var local = day.Date + ExpiryTime.Time;
         if (TimeZoneInfo.Local.IsInvalidTime(local) || TimeZoneInfo.Local.IsAmbiguousTime(local))
-            throw new InvalidOperationException("Choose a time outside the daylight saving transition.");
+            throw new InvalidOperationException(Loc.Get("ErrDstAmbiguous"));
         int minutes = (int)Math.Floor((new DateTimeOffset(local) - DateTimeOffset.Now).TotalMinutes);
         if (minutes < 1 || minutes > 10080)
-            throw new InvalidOperationException("Choose a time between one minute and seven days from now.");
+            throw new InvalidOperationException(Loc.Get("ErrExpiryRange"));
         return minutes;
     }
 
@@ -147,9 +171,9 @@ public sealed partial class MainWindow
     private async Task Create(bool autoCopy)
     {
         if (drive && ConfirmDrive.IsChecked != true)
-            throw new InvalidOperationException("Confirm that you want to share the entire drive.");
+            throw new InvalidOperationException(Loc.Get("ErrConfirmDrive"));
         if (Networks.SelectedItem is not Network network)
-            throw new InvalidOperationException("Choose a network connection.");
+            throw new InvalidOperationException(Loc.Get("ErrChooseNetwork"));
         string access = directory && !bundle && Access.SelectedIndex == 1 ? "readwrite" : "read";
         var share = await host.Send<Share>(new
         {
@@ -162,6 +186,8 @@ public sealed partial class MainWindow
             localSend = !drive && LocalSend.IsOn,
             confirmDrive = drive && ConfirmDrive.IsChecked == true
         });
+        if (!string.IsNullOrWhiteSpace(share.LocalSendAlias))
+            sessionDeviceName = share.LocalSendAlias;
         if (pendingTempFiles != null)
         {
             tempFilesByShare[share.Id] = pendingTempFiles;
@@ -175,7 +201,7 @@ public sealed partial class MainWindow
     private async Task ShowLink(Share share, bool autoCopy)
     {
         selected = share;
-        passwordVisible = true;
+        pinVisible = true;
         showingLocalSend = false;
         lastRenderedPeersKey = "";
         lastTransferNoticeKey = "";
@@ -188,31 +214,31 @@ public sealed partial class MainWindow
         ResultItemIcon.Glyph = share.Bundle ? "\uE8F1" : ShareCategories.Glyph(category);
 
         bool canWrite = share.Access == "readwrite";
-        ResultAccessText.Text = canWrite ? "Read & write" : "Read";
+        ResultAccessText.Text = canWrite ? Loc.Get("SummaryReadWrite") : Loc.Get("SummaryRead");
         ResultAccessIcon.Glyph = canWrite ? "\uE70F" : "\uE890";
 
-        ResultProtectText.Text = share.Protect ? "Password" : "Link only";
+        ResultProtectText.Text = share.Protect ? Loc.Get("PinProtected") : Loc.Get("LinkOnly");
         ResultProtectIcon.Glyph = share.Protect ? "\uE72E" : "\uE785";
-        ResultExpiry.Text = $"Until {share.End:MMM d}, {share.End:t}";
+        ResultExpiry.Text = Loc.Get("SummaryUntil", $"{share.End:MMM d}, {share.End:t}");
 
         Link.Text = share.Url;
         bool local = new Uri(share.Url).IsLoopback;
         QrSection.Visibility = When(!local);
         Instructions.Text = local
-            ? "This link works on this PC only."
-            : "Scan to open in a browser on the same network.";
+            ? Loc.Get("InstructionsLocal")
+            : Loc.Get("InstructionsLan");
 
-        BrowserCredentials.Visibility = When(share.Protect && share.Password != null);
-        BrowserUser.Text = share.Username ?? "clutch";
+        BrowserPinSection.Visibility = When(share.Protect && share.Pin != null);
 
         bool hasLocalSend = share.LocalSend;
         ModeSwitcher.Visibility = When(hasLocalSend);
         if (hasLocalSend)
         {
-            LocalSendStatusTitle.Text = $"Visible as {share.LocalSendAlias ?? "Clutch"}";
+            string alias = share.LocalSendAlias ?? sessionDeviceName ?? "Clutch";
+            LocalSendStatusTitle.Text = Loc.Get("LocalSendVisibleAs", alias);
             LocalSendStatusHint.Text = canWrite
-                ? "Click Send next to a nearby device, or send files from LocalSend straight into this folder."
-                : "Open LocalSend on your iPhone, Android, Mac, or PC, then click Send next to it below.";
+                ? Loc.Get("LocalSendHintRw")
+                : Loc.Get("LocalSendHintRo");
             LocalSendAddrBadge.Text = share.LocalSendAddr ?? "";
             LocalSendTransferCard.Visibility = Visibility.Collapsed;
             LocalSendDevicesList.Children.Clear();
@@ -220,25 +246,24 @@ public sealed partial class MainWindow
             LocalSendEmpty.Visibility = Visibility.Visible;
         }
 
-        UpdatePasswordDisplay();
+        UpdatePinDisplay();
         UpdateResultTabs(animate: false);
-        SetHero([("Active share", null)], showBack: true, statusText: "Live", pinResult: true);
+        SetHero([(Loc.Get("ActiveShare"), null)], showBack: true, statusText: Loc.Get("StatusLive"), pinResult: true);
         SetPage(Result, back: false);
 
-        if (autoCopy && Copy(share.Url, "Link copied", CopyLinkIcon))
-            HeroStatusText.Text = "Copied";
+        if (autoCopy && Copy(share.Url, Loc.Get("LinkCopied"), CopyLinkIcon))
+            HeroStatusText.Text = Loc.Get("StatusCopied");
         if (!local)
             Code.Source = RenderQr(await host.Send<Qr>(new { op = "qr", share.Id }));
         if (hasLocalSend)
             _ = PollLocalSendAsync(refresh: true);
     }
 
-    private void UpdatePasswordDisplay()
+    private void UpdatePinDisplay()
     {
-        string raw = selected?.Password ?? "";
-        string shown = passwordVisible ? raw : new string('•', Math.Max(8, raw.Length));
-        BrowserPass.Text = shown;
-        RevealBrowserIcon.Glyph = passwordVisible ? "\uED1A" : "\uE7B3";
+        string raw = selected?.Pin ?? "";
+        BrowserPin.Text = pinVisible ? FormatPin(raw) : "•••• ••••";
+        RevealPinIcon.Glyph = pinVisible ? "\uED1A" : "\uE7B3";
     }
 
     private void UpdateResultTabs(bool animate)
@@ -291,6 +316,23 @@ public sealed partial class MainWindow
         finally { pollingLocalSend = false; }
     }
 
+    private static string FormatTransferStatus(LocalSendTransfer transfer)
+    {
+        string alias = transfer.PeerAlias ?? Loc.Get("ThisDeviceFallback");
+        return transfer.Status switch
+        {
+            "waiting" => Loc.Get("TransferWaiting", alias),
+            "sending" when !string.IsNullOrEmpty(transfer.CurrentFile) && transfer.FilesTotal > 0 =>
+                Loc.Get("TransferSendingFile", Math.Min(transfer.FilesSent + 1, transfer.FilesTotal), transfer.FilesTotal, transfer.CurrentFile),
+            "sending" => Loc.Get("TransferSending", alias),
+            "completed" when transfer.FilesSent == 1 => Loc.Get("TransferSentOne", alias),
+            "completed" when transfer.FilesSent > 1 => Loc.Get("TransferSentMany", transfer.FilesSent, alias),
+            "completed" => Loc.Get("TransferSentGeneric", alias),
+            "cancelled" => Loc.Get("TransferCancelled"),
+            _ => transfer.Message
+        };
+    }
+
     private void RenderLocalSendSnapshot(LocalSendSnapshot snap)
     {
         var transfer = snap.Transfer;
@@ -298,7 +340,7 @@ public sealed partial class MainWindow
         LocalSendTransferCard.Visibility = When(activeTransfer);
         if (activeTransfer)
         {
-            LocalSendTransferText.Text = transfer.Message;
+            LocalSendTransferText.Text = FormatTransferStatus(transfer);
             bool indeterminate = transfer.Status == "waiting" || transfer.BytesTotal == 0;
             LocalSendProgress.IsIndeterminate = indeterminate;
             if (!indeterminate)
@@ -310,13 +352,13 @@ public sealed partial class MainWindow
         {
             lastTransferNoticeKey = noticeKey;
             if (transfer.Status == "completed" && !string.IsNullOrEmpty(transfer.Message))
-                Message(transfer.Message, InfoBarSeverity.Success);
+                Message(FormatTransferStatus(transfer), InfoBarSeverity.Success);
             else if (transfer.Status == "error" && !string.IsNullOrEmpty(transfer.Message))
                 Message(transfer.Message, InfoBarSeverity.Warning);
             else if (transfer.Status == "cancelled" && !string.IsNullOrEmpty(transfer.Message))
-                Message(transfer.Message, InfoBarSeverity.Informational);
+                Message(FormatTransferStatus(transfer), InfoBarSeverity.Informational);
             else if (transfer.Status == "pin_required" && transfer.PeerFingerprint != null && !promptingPin)
-                _ = PromptLocalSendPinAsync(transfer.PeerFingerprint, transfer.PeerAlias ?? "this device");
+                _ = PromptLocalSendPinAsync(transfer.PeerFingerprint, transfer.PeerAlias ?? Loc.Get("ThisDeviceFallback"));
         }
 
         string peersKey = string.Join(";", snap.Devices.Select(d => $"{d.Fingerprint}:{d.Alias}:{d.Ip}:{d.Port}")) + $"|{activeTransfer}";
@@ -348,7 +390,7 @@ public sealed partial class MainWindow
             Glyph = glyph,
             FontSize = 18,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+            Style = (Style)Application.Current.Resources["AccentIcon"]
         };
 
         string detail = string.IsNullOrWhiteSpace(peer.DeviceModel)
@@ -380,7 +422,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new FontIcon { Glyph = "\uE724", FontSize = 12 },
-                    new TextBlock { Text = "Send", FontWeight = FontWeights.SemiBold }
+                    new TextBlock { Text = Loc.Get("Send"), FontWeight = FontWeights.SemiBold }
                 }
             }
         };
@@ -418,16 +460,16 @@ public sealed partial class MainWindow
         promptingPin = true;
         try
         {
-            var input = new TextBox { Header = "Receiver PIN", PlaceholderText = "Enter PIN shown on device" };
-            var dialog = new ContentDialog
+            var input = new TextBox
             {
-                Title = $"PIN required by {peerAlias}",
-                Content = input,
-                XamlRoot = Root.XamlRoot,
-                PrimaryButtonText = "Send",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary
+                Header = Loc.Get("ReceiverPinHeader"),
+                PlaceholderText = Loc.Get("ReceiverPinPlaceholder")
             };
+            var dialog = CreateDialog(
+                Loc.Get("PinRequiredBy", peerAlias),
+                input,
+                Loc.Get("Send"),
+                Loc.Get("Cancel"));
             dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
             if (await dialog.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(input.Text))
                 await SendToPeerAsync(fingerprint, input.Text.Trim());
@@ -438,7 +480,7 @@ public sealed partial class MainWindow
     private async void LocalSendRefresh_Click(object sender, RoutedEventArgs e)
     {
         await PollLocalSendAsync(refresh: true);
-        Message("Scanning for LocalSend devices…", InfoBarSeverity.Informational);
+        Message(Loc.Get("ScanningDevices"), InfoBarSeverity.Informational);
     }
 
     private async void LocalSendCancel_Click(object sender, RoutedEventArgs e)
@@ -460,18 +502,14 @@ public sealed partial class MainWindow
         {
             var input = new TextBox
             {
-                Header = "Device IP address (optional :port)",
+                Header = Loc.Get("AddIpHeader"),
                 PlaceholderText = "192.168.1.42"
             };
-            var dialog = new ContentDialog
-            {
-                Title = "Add LocalSend device by IP",
-                Content = input,
-                XamlRoot = Root.XamlRoot,
-                PrimaryButtonText = "Connect",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary
-            };
+            var dialog = CreateDialog(
+                Loc.Get("AddIpTitle"),
+                input,
+                Loc.Get("Connect"),
+                Loc.Get("Cancel"));
             dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
@@ -486,11 +524,11 @@ public sealed partial class MainWindow
             }
             if (!IPAddress.TryParse(hostPart, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
             {
-                Message("Enter a valid local IPv4 address (for example 192.168.1.42).", InfoBarSeverity.Warning);
+                Message(Loc.Get("ErrValidIpv4"), InfoBarSeverity.Warning);
                 return;
             }
             var peer = await host.Send<LocalSendPeer>(new { op = "localSendProbe", id = current.Id, ip = ip.ToString(), port });
-            Message($"Found {peer.Alias}");
+            Message(Loc.Get("FoundDevice", peer.Alias));
             await PollLocalSendAsync(refresh: false);
         }
         catch (Exception ex) { ShowError(ex); }
@@ -499,8 +537,8 @@ public sealed partial class MainWindow
 
     private void ToggleReveal_Click(object sender, RoutedEventArgs e)
     {
-        passwordVisible = !passwordVisible;
-        UpdatePasswordDisplay();
+        pinVisible = !pinVisible;
+        UpdatePinDisplay();
     }
 
     private static WriteableBitmap RenderQr(Qr qr)
@@ -547,30 +585,30 @@ public sealed partial class MainWindow
         }
         catch (Exception)
         {
-            Message("Clipboard unavailable. Select and copy the text manually.", InfoBarSeverity.Warning);
+            Message(Loc.Get("ClipboardUnavailable"), InfoBarSeverity.Warning);
             return false;
         }
     }
 
-    private static async Task FlashCheckmarkAsync(FontIcon icon)
+    private async Task FlashCheckmarkAsync(FontIcon icon)
     {
         icon.Glyph = "\uE73E";
-        var visual = ElementCompositionPreview.GetElementVisual(icon);
-        var comp = visual.Compositor;
-        visual.CenterPoint = new Vector3((float)icon.ActualWidth / 2f, (float)icon.ActualHeight / 2f, 0f);
-        var spring = comp.CreateSpringVector3Animation();
-        spring.InitialValue = new Vector3(0.78f, 0.78f, 1f);
-        spring.FinalValue = Vector3.One;
-        spring.DampingRatio = 0.65f;
-        spring.Period = TimeSpan.FromMilliseconds(40);
-        visual.StartAnimation("Scale", spring);
+        if (AnimationsEnabled)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(icon);
+            var comp = visual.Compositor;
+            visual.CenterPoint = new Vector3((float)icon.ActualWidth / 2f, (float)icon.ActualHeight / 2f, 0f);
+            var spring = comp.CreateSpringVector3Animation();
+            spring.InitialValue = new Vector3(0.78f, 0.78f, 1f);
+            spring.FinalValue = Vector3.One;
+            spring.DampingRatio = 0.65f;
+            spring.Period = TimeSpan.FromMilliseconds(40);
+            visual.StartAnimation("Scale", spring);
+        }
         await Task.Delay(1200);
         icon.Glyph = "\uE8C8";
     }
 
-    private void Copy_Click(object sender, RoutedEventArgs e) => Copy(selected!.Url, "Link copied", CopyLinkIcon);
-    private void User_Click(object sender, RoutedEventArgs e) =>
-        Copy(selected!.Username ?? "clutch", "Username copied", CopyBrowserUserIcon);
-    private void Password_Click(object sender, RoutedEventArgs e) =>
-        Copy(selected!.Password!, "Password copied", CopyBrowserPassIcon);
+    private void Copy_Click(object sender, RoutedEventArgs e) => Copy(selected!.Url, Loc.Get("LinkCopied"), CopyLinkIcon);
+    private void Pin_Click(object sender, RoutedEventArgs e) => Copy(selected!.Pin!, Loc.Get("PinCopied"), CopyPinIcon);
 }

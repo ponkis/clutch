@@ -5,9 +5,6 @@
     Title="Clutch">
     <Window.SystemBackdrop><MicaBackdrop/></Window.SystemBackdrop>
     <Grid x:Name="Root" RowSpacing="0">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="Paste_Invoked"/>
-        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="40"/>
             <RowDefinition Height="Auto"/>
@@ -48,7 +45,7 @@
                     <Button x:Name="HeroSettingsBtn" Grid.Column="1" Click="Settings_Click" Style="{StaticResource Choice}" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE713;" FontSize="15"/>
-                            <TextBlock Text="Settings"/>
+                            <TextBlock x:Name="HeroSettingsBtnText" Text="Settings"/>
                         </StackPanel>
                     </Button>
                     <Border x:Name="HeroStatusPill" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource PillBadge}" VerticalAlignment="Center">
@@ -146,15 +143,15 @@
                             <TextBlock x:Name="DropSubtitle" Text="Drag one or more items, or press Ctrl+V to paste files, screenshots, or text." Style="{StaticResource Hint}" TextAlignment="Center"/>
                             <StackPanel x:Name="DropButtons" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,12,0,0">
                                 <Button Style="{StaticResource Action}" Click="File_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A5;" FontSize="15"/><TextBlock Text="Files"/></StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A5;" FontSize="15"/><TextBlock x:Name="BtnFilesText" Text="Files"/></StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Choice}" Click="Folder_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" FontSize="15"/><TextBlock Text="Folder"/></StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" FontSize="15"/><TextBlock x:Name="BtnFolderText" Text="Folder"/></StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Choice}" Click="Drive_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xEDA2;" FontSize="15"/><TextBlock Text="Drive"/><FontIcon Glyph="&#xE70D;" FontSize="11"/></StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xEDA2;" FontSize="15"/><TextBlock x:Name="BtnDriveText" Text="Drive"/><FontIcon Glyph="&#xE70D;" FontSize="11"/></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource Choice}" Click="Path_Click" ToolTipService.ToolTip="Enter a local path" AutomationProperties.Name="Enter a local path">
+                                <Button x:Name="BtnPath" Style="{StaticResource Choice}" Click="Path_Click" ToolTipService.ToolTip="Enter a local path" AutomationProperties.Name="Enter a local path">
                                     <FontIcon Glyph="&#xE77F;" FontSize="15"/>
                                 </Button>
                             </StackPanel>
@@ -166,7 +163,7 @@
                         <Button x:Name="StopAll" Click="StopAll_Click" Visibility="Collapsed" HorizontalAlignment="Right" Style="{StaticResource DangerButton}" Padding="12,5">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource DangerIconBrush}"/>
-                                <TextBlock Text="Stop all"/>
+                                <TextBlock x:Name="StopAllText" Text="Stop all"/>
                             </StackPanel>
                         </Button>
                     </Grid>
@@ -175,14 +172,12 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <FontIcon Glyph="&#xE71B;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="No active links" FontWeight="SemiBold"/>
-                                <TextBlock Text="Your links will appear here until they expire or you stop them." Style="{StaticResource Hint}"/>
+                                <TextBlock x:Name="EmptyTitle" Text="No active links" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="EmptyHint" Text="Your links will appear here until they expire or you stop them." Style="{StaticResource Hint}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
-                    <StackPanel x:Name="Links" Spacing="6" Visibility="Collapsed">
-                        <StackPanel.ChildrenTransitions><TransitionCollection><RepositionThemeTransition/></TransitionCollection></StackPanel.ChildrenTransitions>
-                    </StackPanel>
+                    <StackPanel x:Name="Links" Spacing="6" Visibility="Collapsed"/>
                     <Button Style="{StaticResource SettingsNavButton}" MinHeight="58" Padding="16,12" Click="Settings_Click">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -208,8 +203,8 @@
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Connection" FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Text="Network interface used to host this link." Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="ConnTitle" Text="Connection" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock x:Name="ConnHint" Text="Network interface used to host this link." Style="{StaticResource Hint}"/>
                                 </StackPanel>
                                 <ComboBox x:Name="Networks" Grid.Column="1" Width="225" VerticalAlignment="Center"/>
                             </Grid>
@@ -220,8 +215,8 @@
                                 <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="Expires in" FontWeight="SemiBold" FontSize="14"/>
-                                        <TextBlock Text="Link stops automatically after this time." Style="{StaticResource Hint}"/>
+                                        <TextBlock x:Name="ExpiresTitle" Text="Expires in" FontWeight="SemiBold" FontSize="14"/>
+                                        <TextBlock x:Name="ExpiresHint" Text="Link stops automatically after this time." Style="{StaticResource Hint}"/>
                                     </StackPanel>
                                     <ComboBox x:Name="Lifetime" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Lifetime_Changed"/>
                                 </Grid>
@@ -237,13 +232,10 @@
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Permissions" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock x:Name="PermissionsTitle" Text="Permissions" FontWeight="SemiBold" FontSize="14"/>
                                     <TextBlock x:Name="AccessHint" Text="Browse, preview, and download files or folder ZIPs." Style="{StaticResource Hint}"/>
                                 </StackPanel>
-                                <ComboBox x:Name="Access" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Access_Changed">
-                                    <x:String>Read</x:String>
-                                    <x:String>Read &amp; write</x:String>
-                                </ComboBox>
+                                <ComboBox x:Name="Access" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Access_Changed"/>
                             </Grid>
                         </Border>
 
@@ -251,12 +243,12 @@
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Temporary password" FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Text="Require generated credentials in addition to the link." Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="ProtectTitle" Text="8-digit PIN" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock x:Name="ProtectSubtitle" Text="Require a generated 8-digit PIN to open the browser link or download via LocalSend." Style="{StaticResource Hint}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                     <TextBlock x:Name="ProtectState" Text="Off" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
-                                    <ToggleSwitch x:Name="Protect" OnContent="" OffContent="" MinWidth="0" Margin="0,0,-10,0" Toggled="Protect_Toggled" AutomationProperties.Name="Temporary password"/>
+                                    <ToggleSwitch x:Name="Protect" OnContent="" OffContent="" MinWidth="0" Margin="0,0,-10,0" Toggled="Protect_Toggled" AutomationProperties.Name="8-digit PIN"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -265,8 +257,8 @@
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="LocalSend" FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Text="Discover and send directly to nearby iPhone, Android, Mac, or PC devices running LocalSend." Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="LocalSendTitle" Text="LocalSend" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock x:Name="LocalSendSubtitle" Text="Discover and send directly to nearby iPhone, Android, Mac, or PC devices running LocalSend." Style="{StaticResource Hint}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                     <TextBlock x:Name="LocalSendState" Text="Off" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
@@ -277,7 +269,7 @@
                     </StackPanel>
 
                     <CheckBox x:Name="ConfirmDrive" Visibility="Collapsed">
-                        <TextBlock Text="I understand that this exposes the whole drive, including personal folders and newly added files." TextWrapping="Wrap"/>
+                        <TextBlock x:Name="ConfirmDriveLabel" Text="I understand that this exposes the whole drive, including personal folders and newly added files." TextWrapping="Wrap"/>
                     </CheckBox>
 
                     <Border Style="{StaticResource CautionCardBorder}">
@@ -285,8 +277,8 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <FontIcon Glyph="&#xE7BA;" FontSize="18" Foreground="{ThemeResource CautionIconBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
                             <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="Local network transfer" FontWeight="SemiBold" FontSize="13"/>
-                                <TextBlock Text="Only share on Wi-Fi or Ethernet you trust. Browser links use unencrypted HTTP, and shares stay active only while Clutch is open." Style="{StaticResource Hint}"/>
+                                <TextBlock x:Name="CautionTitleText" Text="Local network transfer" FontWeight="SemiBold" FontSize="13"/>
+                                <TextBlock x:Name="CautionBodyText" Text="Only share on Wi-Fi or Ethernet you trust. Browser links use unencrypted HTTP, and shares stay active only while Clutch is open." Style="{StaticResource Hint}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -303,13 +295,13 @@
                             <Button x:Name="TabBrowser" Style="{StaticResource SegmentActive}" Click="TabBrowser_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                                     <FontIcon Glyph="&#xE774;" FontSize="14"/>
-                                    <TextBlock Text="Browser" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="TabBrowserText" Text="Browser" FontWeight="SemiBold"/>
                                 </StackPanel>
                             </Button>
                             <Button x:Name="TabLocalSend" Grid.Column="1" Style="{StaticResource SegmentInactive}" Click="TabLocalSend_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                                     <FontIcon Glyph="&#xE724;" FontSize="14"/>
-                                    <TextBlock Text="LocalSend" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="TabLocalSendText" Text="LocalSend" FontWeight="SemiBold"/>
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -330,45 +322,33 @@
                                 <Grid Padding="16,13" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <StackPanel Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="SHARE LINK" Style="{StaticResource FieldLabel}"/>
+                                        <TextBlock x:Name="FieldShareLinkText" Text="SHARE LINK" Style="{StaticResource FieldLabel}"/>
                                         <TextBlock x:Name="Link" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13"
                                             IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                     <Button Grid.Column="1" Click="Copy_Click" Style="{StaticResource Action}" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="7">
                                             <FontIcon x:Name="CopyLinkIcon" Glyph="&#xE8C8;" FontSize="14"/>
-                                            <TextBlock Text="Copy"/>
+                                            <TextBlock x:Name="CopyLinkBtnText" Text="Copy"/>
                                         </StackPanel>
                                     </Button>
                                 </Grid>
 
-                                <StackPanel x:Name="BrowserCredentials" Visibility="Collapsed">
-                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
-                                    <Grid Padding="16,12" ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <StackPanel Spacing="3" VerticalAlignment="Center">
-                                            <TextBlock Text="USERNAME" Style="{StaticResource FieldLabel}"/>
-                                            <TextBlock x:Name="BrowserUser" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5" IsTextSelectionEnabled="True"/>
-                                        </StackPanel>
-                                        <Button Grid.Column="1" Click="User_Click" Style="{StaticResource IconCopyButton}"
-                                            ToolTipService.ToolTip="Copy username" AutomationProperties.Name="Copy username" VerticalAlignment="Center">
-                                            <FontIcon x:Name="CopyBrowserUserIcon" Glyph="&#xE8C8;" FontSize="14"/>
-                                        </Button>
-                                    </Grid>
+                                <StackPanel x:Name="BrowserPinSection" Visibility="Collapsed">
                                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
                                     <Grid Padding="16,12" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <StackPanel Spacing="3" VerticalAlignment="Center">
-                                            <TextBlock Text="TEMPORARY PASSWORD" Style="{StaticResource FieldLabel}"/>
-                                            <TextBlock x:Name="BrowserPass" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5" IsTextSelectionEnabled="True"/>
+                                            <TextBlock x:Name="FieldPinText" Text="8-DIGIT PIN" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock x:Name="BrowserPin" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="18" FontWeight="SemiBold" CharacterSpacing="60" IsTextSelectionEnabled="True"/>
                                         </StackPanel>
-                                        <Button Grid.Column="1" Click="ToggleReveal_Click" Style="{StaticResource IconCopyButton}"
-                                            ToolTipService.ToolTip="Hide or show password" AutomationProperties.Name="Toggle password visibility" VerticalAlignment="Center">
-                                            <FontIcon x:Name="RevealBrowserIcon" Glyph="&#xED1A;" FontSize="14"/>
+                                        <Button x:Name="RevealPinBtn" Grid.Column="1" Click="ToggleReveal_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Hide or show PIN" AutomationProperties.Name="Hide or show PIN" VerticalAlignment="Center">
+                                            <FontIcon x:Name="RevealPinIcon" Glyph="&#xED1A;" FontSize="14"/>
                                         </Button>
-                                        <Button Grid.Column="2" Click="Password_Click" Style="{StaticResource IconCopyButton}"
-                                            ToolTipService.ToolTip="Copy password" AutomationProperties.Name="Copy password" VerticalAlignment="Center">
-                                            <FontIcon x:Name="CopyBrowserPassIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                        <Button x:Name="CopyPinBtn" Grid.Column="2" Click="Pin_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Copy PIN" AutomationProperties.Name="Copy PIN" VerticalAlignment="Center">
+                                            <FontIcon x:Name="CopyPinIcon" Glyph="&#xE8C8;" FontSize="14"/>
                                         </Button>
                                     </Grid>
                                 </StackPanel>
@@ -406,18 +386,18 @@
 
                         <!-- Nearby devices header + Add IP + Refresh -->
                         <Grid>
-                            <TextBlock Text="NEARBY DEVICES" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="FieldNearbyDevicesText" Text="NEARBY DEVICES" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                                 <Button Click="LocalSendAddIp_Click" Style="{StaticResource Choice}" Padding="11,5">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                                        <TextBlock Text="Add IP" FontSize="12.5"/>
+                                        <TextBlock x:Name="AddIpBtnText" Text="Add IP" FontSize="12.5"/>
                                     </StackPanel>
                                 </Button>
                                 <Button Click="LocalSendRefresh_Click" Style="{StaticResource Choice}" Padding="11,5">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE72C;" FontSize="12"/>
-                                        <TextBlock Text="Refresh" FontSize="12.5"/>
+                                        <TextBlock x:Name="RefreshBtnText" Text="Refresh" FontSize="12.5"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -428,8 +408,8 @@
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <FontIcon Glyph="&#xE8EA;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
                                 <StackPanel Grid.Column="1" Spacing="2">
-                                    <TextBlock Text="Searching for LocalSend devices…" FontWeight="SemiBold" FontSize="13.5"/>
-                                    <TextBlock Text="Open LocalSend on your iPhone, Android, Mac, or PC on the same Wi-Fi, or tap Add IP." Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="SearchingDevicesTitle" Text="Searching for LocalSend devices…" FontWeight="SemiBold" FontSize="13.5"/>
+                                    <TextBlock x:Name="SearchingDevicesSubtitle" Text="Open LocalSend on your iPhone, Android, Mac, or PC on the same Wi-Fi, or tap Add IP." Style="{StaticResource Hint}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -455,7 +435,7 @@
             <Grid Grid.Row="1" Padding="24,14,24,14">
                 <!-- Share Composer footer actions -->
                 <Grid x:Name="FooterCompose" Visibility="Collapsed">
-                    <Button Content="Cancel" Click="Home_Click" Style="{StaticResource Choice}"/>
+                    <Button x:Name="CancelComposeBtn" Content="Cancel" Click="Home_Click" Style="{StaticResource Choice}"/>
                     <Button x:Name="Submit" Content="Create link" Click="Submit_Click" Style="{StaticResource Action}" HorizontalAlignment="Right"/>
                 </Grid>
 
@@ -464,13 +444,13 @@
                     <Button Style="{StaticResource DangerButton}" Click="Stop_Click">
                         <StackPanel Orientation="Horizontal" Spacing="9">
                             <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{ThemeResource DangerIconBrush}"/>
-                            <TextBlock Text="Stop sharing" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="StopSharingBtnText" Text="Stop sharing" FontWeight="SemiBold"/>
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource Choice}" Click="Home_Click" HorizontalAlignment="Right">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE8FD;" FontSize="14"/>
-                            <TextBlock Text="Manage links"/>
+                            <TextBlock x:Name="ManageLinksBtnText" Text="Manage links"/>
                         </StackPanel>
                     </Button>
                 </Grid>

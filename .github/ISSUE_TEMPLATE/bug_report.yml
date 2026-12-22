@@ -1,0 +1,92 @@
+name: "🐛 Bug report"
+description: Report a problem with Clutch
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report!
+
+        Please **do not** report security vulnerabilities here — see our
+        [Security Policy](https://github.com/ponkis/clutch/blob/main/SECURITY.md)
+        for private reporting.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight checklist
+      options:
+        - label: I searched existing issues and this has not been reported yet.
+          required: true
+        - label: I am using the latest released version of Clutch (or can reproduce on it).
+          required: false
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+      placeholder: When I do X, Clutch does Y, but I expected Z.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The exact steps someone else can follow to see the bug.
+      placeholder: |
+        1. Drop a folder onto Clutch
+        2. Enable '...'
+        3. Click '...'
+        4. See error
+    validations:
+      required: true
+  - type: input
+    id: clutch-version
+    attributes:
+      label: Clutch version
+      description: See Settings → About, or the downloaded release filename.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Build type
+      options:
+        - Windows installer (setup.exe)
+        - Standalone portable ZIP
+        - Framework-dependent portable ZIP
+        - Built from source
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      description: Run `winver`, or check Settings → System → About.
+      placeholder: "Windows 11 24H2 (build 26100)"
+    validations:
+      required: true
+  - type: dropdown
+    id: transfer-mode
+    attributes:
+      label: Affected area
+      options:
+        - Browser link sharing
+        - LocalSend transfer / discovery
+        - 8-digit PIN protection
+        - File Explorer context menu / Turbo mode
+        - Appearance / Theme / Accent / Animations
+        - Language / Translations
+        - Installer / Packaging
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, screenshots, or error messages
+      description: Paste any error banner text or attach screenshots if helpful.
+      render: text
+    validations:
+      required: false

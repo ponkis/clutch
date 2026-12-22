@@ -145,6 +145,45 @@ bdi { overflow-wrap: anywhere; white-space: pre-wrap }
 .single .button { min-width: min(100%, 236px); min-height: 48px; margin-top: 9px }
 .single > .hero { margin: 42px auto 24px }
 .single p { color: var(--muted); max-width: 400px; margin: 13px auto 0; padding: 0 var(--gutter) }
+.pin-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 320px;
+  margin: 24px auto 0;
+  padding: 0 var(--gutter);
+}
+.pin-input {
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--ink);
+  font: 600 22px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .2em;
+  text-align: center;
+}
+.pin-input::placeholder {
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--muted);
+}
+.pin-error {
+  max-width: 360px;
+  margin: 16px auto 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--danger-hover);
+  color: var(--danger);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.pin-form .button { width: 100%; margin-top: 2px }
 
 /* Attachment previews */
 .preview-wrap {

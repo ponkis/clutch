@@ -47,6 +47,9 @@ public partial class App : Application
     {
         try
         {
+            var prefs = Preferences.Read();
+            Loc.Initialize(prefs.Language, overrides: Loc.UserDirectory);
+
             string[]? paths = ParseLaunchArgs();
             var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             if (!activation.Start(paths, next => queue.TryEnqueue(() => window?.Present(next))))
@@ -54,13 +57,15 @@ public partial class App : Application
                 Exit();
                 return;
             }
-            window = new MainWindow();
+            window = new MainWindow(prefs);
             window.Closed += (_, _) => activation.Dispose();
             window.Present(paths);
         }
         catch (Exception ex)
         {
-            MessageBoxW(0, ex.Message, "Clutch couldn't start", 0x10);
+            string title = "Clutch couldn't start";
+            try { title = Loc.Get("StartupErrorTitle"); } catch { }
+            MessageBoxW(0, ex.Message, title, 0x10);
             Exit();
         }
     }

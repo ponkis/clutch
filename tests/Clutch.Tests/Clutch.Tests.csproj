@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Clutch</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\desktop\AccentPalette.cs" Link="Sources\AccentPalette.cs" />
+    <Compile Include="..\..\desktop\Localization.cs" Link="Sources\Localization.cs" />
+    <Compile Include="..\..\desktop\Preferences.cs" Link="Sources\Preferences.cs" />
+    <EmbeddedResource Include="..\..\Languages\en.json" LogicalName="Clutch.English.json" />
+    <Content Include="..\..\Languages\*.json" Link="Languages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

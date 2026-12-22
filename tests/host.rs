@@ -1,5 +1,4 @@
 //! Exercise the same private control pipes, HTTP endpoints, and LocalSend v2.1 APIs as the desktop app.
-use base64::{Engine, engine::general_purpose::STANDARD};
 use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, Error as TlsError, SignatureScheme,
     StreamOwned,
@@ -128,6 +127,21 @@ impl ServerCertVerifier for AcceptSelfSigned {
     }
 }
 
+struct HttpResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl HttpResponse {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
 #[allow(deprecated)]
 fn tls_request(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -153,24 +167,33 @@ fn tls_request(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16,
         tls.write_all(body).unwrap();
     }
     tls.flush().unwrap();
-    read_http_response(tls, method)
+    let resp = read_http_response(tls, method);
+    (resp.status, resp.body)
 }
 
-fn read_http_response<R: Read>(stream: R, method: &str) -> (u16, Vec<u8>) {
+fn read_http_response<R: Read>(stream: R, method: &str) -> HttpResponse {
     let mut input = BufReader::new(stream);
     let mut line = String::new();
     input.read_line(&mut line).unwrap();
     let status = line.split_whitespace().nth(1).unwrap().parse().unwrap();
     let mut chunked = false;
+    let mut headers = Vec::new();
     loop {
         line.clear();
         assert!(input.read_line(&mut line).unwrap() > 0);
         if line == "\r\n" {
             break;
         }
-        chunked |= line
-            .trim()
-            .eq_ignore_ascii_case("transfer-encoding: chunked");
+        if let Some((k, v)) = line.trim_end_matches(['\r', '\n']).split_once(':') {
+            let k_trim = k.trim();
+            let v_trim = v.trim();
+            if k_trim.eq_ignore_ascii_case("transfer-encoding")
+                && v_trim.eq_ignore_ascii_case("chunked")
+            {
+                chunked = true;
+            }
+            headers.push((k_trim.to_owned(), v_trim.to_owned()));
+        }
     }
     let mut response = Vec::new();
     if chunked && method != "HEAD" {
@@ -192,7 +215,11 @@ fn read_http_response<R: Read>(stream: R, method: &str) -> (u16, Vec<u8>) {
     } else {
         let _ = input.read_to_end(&mut response);
     }
-    (status, response)
+    HttpResponse {
+        status,
+        headers,
+        body: response,
+    }
 }
 
 fn endpoint(url: &str) -> (SocketAddr, &str) {
@@ -206,7 +233,7 @@ fn endpoint(url: &str) -> (SocketAddr, &str) {
     (addr, path)
 }
 
-fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, Vec<u8>) {
+fn request_full(method: &str, url: &str, headers: &str, body: &[u8]) -> HttpResponse {
     let (addr, path) = endpoint(url);
     let mut tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
     tcp.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -227,7 +254,8 @@ fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u1
 }
 
 fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
-    request_with_body(method, url, headers, b"")
+    let resp = request_full(method, url, headers, b"");
+    (resp.status, resp.body)
 }
 
 type ReceivedFiles = Arc<Mutex<HashMap<String, Vec<u8>>>>;
@@ -328,11 +356,30 @@ fn spawn_mock_localsend_peer() -> (SocketAddr, ReceivedFiles) {
 }
 
 #[test]
-fn protected_folder_and_localsend_stop_together() {
+fn protected_folder_pin_cookie_throttle_and_localsend_stop_together() {
     let dir = tempfile::TempDir::with_prefix("clutch").unwrap();
     let file = dir.path().join("notes & plans.txt");
     fs::write(&file, b"Clutch").unwrap();
     let mut host = Host::start();
+
+    // Session info reports a dictionary-based random device name ending with "Clutch".
+    let session_info = host.execute(json!({"op": "sessionInfo"}));
+    let device_name = session_info["deviceName"].as_str().unwrap();
+    let parts: Vec<&str> = device_name.split(' ').collect();
+    assert_eq!(parts.len(), 3, "unexpected device name: {device_name}");
+    assert_eq!(parts[2], "Clutch");
+
+    // Synchronize a Spanish locale for the web UI and verify it renders.
+    host.execute(json!({
+        "op": "setLocale",
+        "lang": "es",
+        "strings": {
+            "Web.PinHeading": "PIN requerido",
+            "Web.PinSubmit": "Desbloquear",
+            "Web.DownloadZip": "Descargar ZIP"
+        }
+    }));
+
     let mut create = json!({
         "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":0,
         "access":"read", "protect":true, "localSend":true, "confirmDrive":false
@@ -345,16 +392,19 @@ fn protected_folder_and_localsend_stop_together() {
     let share = host.execute(create);
     let url = share["url"].as_str().unwrap();
     let ls_addr: SocketAddr = share["localSendAddr"].as_str().unwrap().parse().unwrap();
-    let username = share["username"].as_str().unwrap();
-    let password = share["password"].as_str().unwrap();
-    assert_eq!(username, "clutch");
+    let pin = share["pin"].as_str().unwrap();
     assert_eq!(share["localSend"], true);
-    assert!(!password.is_empty());
+    assert_eq!(share["localSendAlias"].as_str().unwrap(), device_name);
+    assert_eq!(pin.len(), 8);
+    assert!(pin.bytes().all(|b| b.is_ascii_digit()));
+    assert!(share.get("username").is_none());
+    assert!(share.get("password").is_none());
 
     // LocalSend v2.1 HTTPS server endpoints: /info, PIN-gated /prepare-download, and /download.
     let (status, info_bytes) = tls_request(ls_addr, "GET", "/api/localsend/v2/info", b"");
     assert_eq!(status, 200);
     let info: Value = serde_json::from_slice(&info_bytes).unwrap();
+    assert_eq!(info["alias"], device_name);
     assert_eq!(info["version"], "2.1");
     assert_eq!(info["download"], true);
     assert_eq!(info["fingerprint"].as_str().unwrap().len(), 64);
@@ -366,7 +416,7 @@ fn protected_folder_and_localsend_stop_together() {
     let (status, dl_prep_bytes) = tls_request(
         ls_addr,
         "POST",
-        &format!("/api/localsend/v2/prepare-download?pin={password}"),
+        &format!("/api/localsend/v2/prepare-download?pin={pin}"),
         b"",
     );
     assert_eq!(status, 200);
@@ -381,18 +431,78 @@ fn protected_folder_and_localsend_stop_together() {
     assert_eq!(status, 200);
     assert_eq!(dl_bytes, b"Clutch");
 
-    // Browser endpoints still require HTTP Basic Auth.
-    let basic = STANDARD.encode(format!("{username}:{password}"));
-    let auth = format!("Authorization: Basic {basic}\r\n");
+    // Browser endpoints show localized zero-JS HTML PIN gate until unlocked with HttpOnly cookie.
+    let gate = request_full("GET", url, "", b"");
+    assert_eq!(gate.status, 401);
+    assert!(gate.header("www-authenticate").is_none());
+    let gate_html = String::from_utf8(gate.body).unwrap();
+    assert!(gate_html.contains(r#"<html lang="es">"#));
+    assert!(gate_html.contains("PIN requerido"));
+    assert!(gate_html.contains("Desbloquear"));
+
+    // Unlock using formatted PIN with space (`XXXX XXXX`) works and sets HttpOnly cookie.
+    let unlock_url = format!("{url}unlock");
+    let spaced_pin = format!("{}%20{}", &pin[..4], &pin[4..]);
+    let unlock_body = format!("pin={spaced_pin}");
+    let unlock = request_full(
+        "POST",
+        &unlock_url,
+        "Content-Type: application/x-www-form-urlencoded\r\n",
+        unlock_body.as_bytes(),
+    );
+    assert_eq!(unlock.status, 303);
+    let set_cookie = unlock.header("set-cookie").unwrap();
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Lax"));
+    let cookie_pair = set_cookie.split(';').next().unwrap();
+    let cookie_hdr = format!("Cookie: {cookie_pair}\r\n");
+
     let item = "notes%20%26%20plans.txt";
     let download = format!("{url}download?path={item}");
     let preview = format!("{url}preview?path={item}");
-    assert_eq!(request("GET", url, "").0, 401);
-    assert_eq!(request("GET", url, &auth).0, 200);
-    assert_eq!(request("GET", &preview, &auth), (200, b"Clutch".to_vec()));
-    let range = format!("{auth}Range: bytes=1-3\r\n");
+    assert_eq!(request("GET", &download, "").0, 401);
+    let (status, page_bytes) = request("GET", url, &cookie_hdr);
+    assert_eq!(status, 200);
+    assert!(
+        String::from_utf8(page_bytes)
+            .unwrap()
+            .contains("Descargar ZIP")
+    );
+    assert_eq!(
+        request("GET", &preview, &cookie_hdr),
+        (200, b"Clutch".to_vec())
+    );
+    let range = format!("{cookie_hdr}Range: bytes=1-3\r\n");
     assert_eq!(request("GET", &download, &range), (206, b"lut".to_vec()));
-    assert_eq!(request("GET", &format!("{url}zip?path="), &auth).0, 200);
+    assert_eq!(
+        request("GET", &format!("{url}zip?path="), &cookie_hdr).0,
+        200
+    );
+
+    // Wrong PIN attempts are throttled and lock out with 429 on the 5th consecutive failure.
+    let wrong_pin = if pin == "00000000" {
+        "11111111"
+    } else {
+        "00000000"
+    };
+    let wrong_body = format!("pin={wrong_pin}");
+    for attempt in 1..=5 {
+        let resp = request_full(
+            "POST",
+            &unlock_url,
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            wrong_body.as_bytes(),
+        );
+        let expected_status = if attempt < 5 { 401 } else { 429 };
+        assert_eq!(resp.status, expected_status, "attempt {attempt}");
+    }
+    let locked_resp = request_full(
+        "POST",
+        &unlock_url,
+        "Content-Type: application/x-www-form-urlencoded\r\n",
+        unlock_body.as_bytes(),
+    );
+    assert_eq!(locked_resp.status, 429);
 
     // Stopping the share closes BOTH the HTTP and LocalSend HTTPS listeners.
     host.execute(json!({"op":"stop","id":share["id"]}));
@@ -422,6 +532,11 @@ fn localsend_push_receive_and_batch_work_cleanly() {
     fs::write(&second, b"world").unwrap();
     let mut host = Host::start();
 
+    let session_name = host.execute(json!({"op": "sessionInfo"}))["deviceName"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
     // 1. Outbound LocalSend push (PC -> mock LocalSend peer).
     let (peer_addr, received) = spawn_mock_localsend_peer();
     let rw = host.execute(json!({
@@ -431,6 +546,7 @@ fn localsend_push_receive_and_batch_work_cleanly() {
     let share_id = rw["id"].as_str().unwrap();
     let rw_url = rw["url"].as_str().unwrap();
     let ls_addr: SocketAddr = rw["localSendAddr"].as_str().unwrap().parse().unwrap();
+    assert_eq!(rw["localSendAlias"].as_str().unwrap(), session_name);
 
     let probed = host.execute(json!({
         "op":"localSendProbe", "id":share_id, "ip":"127.0.0.1", "port":peer_addr.port()
@@ -514,19 +630,21 @@ fn localsend_push_receive_and_batch_work_cleanly() {
         .unwrap();
     assert_eq!(contents, "hello");
 
-    // 4. Batch virtual bundle AND single file both support LocalSend.
+    // 4. Batch virtual bundle AND single file both support LocalSend and share the same session device name.
     let batch = host.execute(json!({
         "op":"create", "ip":"127.0.0.1", "paths":[&file, &second], "minutes":15,
         "access":"read", "protect":false, "localSend":true, "confirmDrive":false
     }));
     assert_eq!(batch["bundle"], true);
     assert_eq!(batch["localSend"], true);
+    assert_eq!(batch["localSendAlias"].as_str().unwrap(), session_name);
 
     let single = host.execute(json!({
         "op":"create", "ip":"127.0.0.1", "path":&file, "minutes":15,
         "access":"read", "protect":false, "localSend":true, "confirmDrive":false
     }));
     assert_eq!(single["localSend"], true);
+    assert_eq!(single["localSendAlias"].as_str().unwrap(), session_name);
 
     host.execute(json!({"op":"stopAll"}));
     assert_eq!(host.execute(json!({"op":"list"})), json!([]));
