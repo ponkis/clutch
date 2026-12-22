@@ -15,7 +15,10 @@ use tokio::net::TcpListener;
 enum Command {
     Networks,
     Create {
-        path: PathBuf,
+        #[serde(default)]
+        path: Option<PathBuf>,
+        #[serde(default)]
+        paths: Vec<PathBuf>,
         ip: Ipv4Addr,
         minutes: u32,
         access: Access,
@@ -117,6 +120,7 @@ impl Host {
             }
             Command::Create {
                 path,
+                mut paths,
                 ip,
                 minutes,
                 access,
@@ -133,12 +137,22 @@ impl Host {
                 if !(ip.is_private() || ip == Ipv4Addr::LOCALHOST) {
                     return Err("Choose a private network or this PC.");
                 }
-                let scope = Scope::open(&path).map_err(|_| "Can't share this path. Check that it is a readable local file, folder or drive.")?;
+                if paths.is_empty()
+                    && let Some(single) = path
+                {
+                    paths.push(single);
+                }
+                let scope = Scope::open_many(&paths).map_err(|_| {
+                    "Can't share this selection. Check that all items are readable local files or folders."
+                })?;
                 if scope.is_drive() && !confirm_drive {
                     return Err("Confirm sharing the entire drive first.");
                 }
-                if !scope.is_dir() && (access != Access::Read || dav) {
-                    return Err("A single file only supports read access.");
+                if (!scope.is_dir() || scope.is_bundle()) && access != Access::Read {
+                    return Err("Only single folders and drives support Read & write access.");
+                }
+                if !scope.is_dir() && dav {
+                    return Err("A single file only supports browser access.");
                 }
                 let listener = TcpListener::bind((ip, 0)).await.map_err(
                     |_| "Can't listen on that network. Check your connection and try again.",

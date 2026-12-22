@@ -16,9 +16,13 @@ try {
         if ($LASTEXITCODE) { throw 'Clippy failed.' }
         cargo test --locked
         if ($LASTEXITCODE) { throw 'Host tests failed.' }
+        cargo clippy --manifest-path shell/Cargo.toml --all-targets -- -D warnings
+        if ($LASTEXITCODE) { throw 'Shell extension clippy failed.' }
     }
     cargo build --release --locked
     if ($LASTEXITCODE) { throw 'Rust build failed.' }
+    cargo build --manifest-path shell/Cargo.toml --release
+    if ($LASTEXITCODE) { throw 'Shell extension build failed.' }
 
     $project = 'desktop/Clutch.csproj'
     $target = if ($Standalone) { 'Clutch-standalone-win-x64' } else { 'Clutch-win-x64' }
@@ -29,7 +33,7 @@ try {
     dotnet publish $project -c Release --no-restore --self-contained $selfContained -o $destination
     if ($LASTEXITCODE) { throw 'WinUI publish failed. Close any open copy of Clutch and try again.' }
 
-    foreach ($name in 'Clutch.exe','clutch-host.exe','Clutch.pri','App.xbf','MainWindow.xbf','Assets/Clutch.ico','Assets/Clutch.svg') {
+    foreach ($name in 'Clutch.exe','clutch-host.exe','clutch_shell.dll','AppxManifest.xml','Clutch.pri','App.xbf','MainWindow.xbf','Assets/Clutch.ico','Assets/Clutch.svg','Assets/ClutchLogo.png') {
         if (!(Test-Path -LiteralPath (Join-Path $destination $name) -PathType Leaf)) {
             throw "Publish is missing $name"
         }

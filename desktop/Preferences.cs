@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System.Text.Json;
+using Windows.Management.Deployment;
 
 namespace Clutch;
 
@@ -167,19 +168,42 @@ internal static class ShareCategories
 
 internal static class ExplorerMenu
 {
+    private const string PackageName = "Clutch.ContextMenu";
     private static readonly string[] Classes = ["*", "Directory", "Drive"];
     private static string Key(string type) => $@"Software\Classes\{type}\shell\Clutch.Share";
     // A quoted drive root ends in backslash. Pass a final marker inside the
     // quotes so Windows never interprets that backslash as a quote escape.
     private static string Command => $"\"{Environment.ProcessPath}\" --explorer \"%1|\"";
 
-    public static bool Enabled => Classes.All(type =>
+    public static bool LegacyEnabled => Classes.All(type =>
     {
         using var key = Registry.CurrentUser.OpenSubKey(Key(type) + @"\command");
         return string.Equals(key?.GetValue(null) as string, Command, StringComparison.OrdinalIgnoreCase);
     });
 
-    public static void SetEnabled(bool enabled)
+    public static bool ModernEnabled
+    {
+        get
+        {
+            try
+            {
+                var pm = new PackageManager();
+                return pm.FindPackagesForUser("").Any(p => p.Id.Name == PackageName);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public static bool Enabled => ModernEnabled || LegacyEnabled;
+
+    /// <summary>
+    /// Registers or unregisters both the modern Windows 11 top-level IExplorerCommand sparse
+    /// package and the legacy context menu verb. Returns a status message for the user.
+    /// </summary>
+    public static async Task<string> SetEnabledAsync(bool enabled)
     {
         foreach (string type in Classes)
         {
@@ -194,6 +218,42 @@ internal static class ExplorerMenu
             key.SetValue("MultiSelectModel", "Single");
             using var command = key.CreateSubKey("command");
             command.SetValue(null, Command);
+        }
+
+        string manifest = Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml");
+        var pm = new PackageManager();
+        if (!enabled)
+        {
+            foreach (var pkg in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
+            {
+                var op = await pm.RemovePackageAsync(pkg.Id.FullName);
+                if (op.ExtendedErrorCode != null) throw op.ExtendedErrorCode;
+            }
+            return "File Explorer menu disabled";
+        }
+
+        if (!File.Exists(manifest))
+            return "File Explorer menu enabled (classic menu)";
+
+        try
+        {
+            // Remove any prior registration pointing at an old folder before re-registering.
+            foreach (var existing in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
+                await pm.RemovePackageAsync(existing.Id.FullName);
+
+            var options = new RegisterPackageOptions
+            {
+                ExternalLocationUri = new Uri(AppContext.BaseDirectory),
+                DeveloperMode = true,
+                AllowUnsigned = true
+            };
+            var result = await pm.RegisterPackageByUriAsync(new Uri(manifest), options);
+            if (result.ExtendedErrorCode != null) throw result.ExtendedErrorCode;
+            return "Windows 11 File Explorer menu enabled";
+        }
+        catch (Exception)
+        {
+            return "Enabled under Show more options (turn on Windows Developer Mode for the top-level menu)";
         }
     }
 }

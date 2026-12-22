@@ -5,25 +5,25 @@ Clutch shares a file, folder or local drive directly from a Windows PC to a brow
 ## Send something
 
 1. Extract the Windows x64 build into a permanent folder and open **Clutch.exe**. Keep the other files beside it.
-2. Drop an item onto the dashboard, use **File**, **Folder** or **Drive**, or paste a local path with the clipboard button.
+2. Drop one or more files or folders onto the dashboard, press **Ctrl+V** to paste files, screenshots, or text, use **Files**, **Folder** or **Drive**, or paste a local path with the clipboard button.
 3. Choose the connection, expiration and permissions. Select **Create link**. For a test on the sender alone, select **This PC only**.
-4. Send the link or show the QR code. With password protection, send the generated password separately. The username is `clutch` (case-insensitive; `guest` is also accepted).
-5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code, link, or WebDAV details. **Stop** revokes that link and interrupts ongoing transfers. Exiting closes all links.
+4. Send the link or show the QR code. With PIN protection enabled, share the 6-digit PIN separately (for WebDAV, enter any username with that PIN).
+5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code, link, PIN, or WebDAV address. **Stop sharing** revokes that link and interrupts ongoing transfers. Exiting closes all links.
 
 ### Right-click sharing
 
-In **Settings › General**, turn on **File Explorer menu**. Right-click one item and choose **Show more options → Share with Clutch** on Windows 11. This opens the share composer pre-filled with the saved defaults for that item category (**Folders**, **Images**, **Media**, **Files**, or **Drives**). Enable **Turbo mode** to create and copy the link immediately from Explorer. A full drive still requires confirmation. If the saved IP address disappears, Clutch asks you to select a connection again.
+In **Settings › General**, turn on **File Explorer menu**. Clutch registers a native Windows 11 top-level `IExplorerCommand` sparse package (when Windows Developer Mode is enabled) as well as the classic context menu verb, supporting single and multi-selected items. Right-clicking opens the share composer pre-filled with the saved defaults for that item category (**Folders**, **Images**, **Media**, **Files**, or **Drives**). Enable **Turbo mode** to create and copy the link immediately from Explorer. A full drive still requires confirmation. If the saved IP address disappears, Clutch asks you to select a connection again.
 
-The optional menu registers the current executable under the current user's `Software\Classes` file, directory and drive verbs. Turn the menu off before moving or removing the app. Preferences live in `%LOCALAPPDATA%\Clutch\settings.json`. Active links and passwords live in memory.
+Preferences live in `%LOCALAPPDATA%\Clutch\settings.json`. Active links and PINs live in memory.
 
 ### Access
 
 | Option | What the recipient can do |
 | --- | --- |
-| Read | Browse folders, preview supported attachments inline, download individual files (with resumable byte ranges), and download folders as streamed ZIPs |
-| Read & write | Everything in Read, plus uploading files, creating folders, and deleting/renaming items via the browser or WebDAV (folders and drives only) |
-| Temporary password | Require generated credentials (`clutch` + temporary password) for both browser links and WebDAV |
-| WebDAV access | Mount the shared folder in compatible clients (Files, Finder, Owlfiles, Documents). Works as Guest via a private URL when unprotected, or as Registered User when password-protected |
+| Read | Browse folders or multi-item batches, preview supported attachments inline, download individual files (with resumable byte ranges), and download folders/batches as streamed ZIPs |
+| Read & write | Everything in Read, plus uploading files, creating folders, and deleting/renaming items via the browser or WebDAV (single folders and drives) |
+| 6-digit PIN | Require a temporary 6-digit PIN on the browser unlock page and as the WebDAV password (any username accepted) |
+| WebDAV access | Mount the shared folder or batch at `http://<ip>:<port>/` in compatible WebDAV clients (Guest when no PIN is set; Registered User with any username + PIN when protected) |
 
 Files always use Read access. WebDAV is opt-in for folders and drives. It supports OPTIONS, PROPFIND (depth 0, 1, or 1,noroot), GET and HEAD under Read, and adds PUT, MKCOL, DELETE, MOVE, COPY, LOCK, UNLOCK and PROPPATCH under Read & write. Clients that require encrypted WebDAV may still reject HTTP endpoints; in particular, [Windows WebClient restricts Basic authentication over HTTP](https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector). Clutch creates no local accounts, SMB shares or firewall exceptions.
 

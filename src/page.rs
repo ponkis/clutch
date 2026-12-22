@@ -80,6 +80,31 @@ pub fn unavailable() -> String {
     )
 }
 
+pub fn pin_prompt(base: &str, next: &str, name: &str, wrong: bool) -> String {
+    let action = format!("{}/unlock", escape(base));
+    let escaped_name = escape(name);
+    let escaped_next = escape(next);
+    let error = if wrong {
+        r#"<p class="pin-error">Incorrect PIN. Check the code on the sender's screen and try again.</p>"#
+    } else {
+        ""
+    };
+    let body = format!(
+        r##"<section class="panel single">
+<svg class="hero" aria-hidden="true"><use href="#lock"/></svg>
+<h1><bdi>{escaped_name}</bdi></h1>
+<p>Enter the 6-digit PIN shown on the sender's screen to unlock this share.</p>
+<form class="pin-form" method="post" action="{action}">
+  <input type="hidden" name="next" value="{escaped_next}">
+  <input class="pin-input" type="text" name="pin" inputmode="numeric" pattern="[0-9\s\-]*" autocomplete="one-time-code" placeholder="000 000" maxlength="9" autofocus required aria-label="6-digit PIN">
+  {error}
+  <button class="button" type="submit">Unlock</button>
+</form>
+</section>"##
+    );
+    shell("Enter PIN", &body)
+}
+
 pub fn render(page: Page<'_>) -> String {
     let folder = page.entry.is_dir;
     let name = if page.relative.is_empty() {

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -12,30 +14,46 @@ public sealed partial class MainWindow
     private static readonly string[] Labels = ["5 minutes", "15 minutes", "30 minutes", "1 hour", "4 hours", "1 day", "7 days"];
     private static readonly string[] Permissions = ["read", "readwrite"];
     private static readonly string[] PermissionLabels = ["Read", "Read & write"];
-    private string? source;
-    private bool directory, drive;
-    private bool passwordVisible = true;
-    private bool showingWebDav;
+    private string[] sources = [];
+    private bool directory, drive, bundle;
+    private bool pinVisible = true;
 
-    private async Task Configure(string path, bool fromExplorer = false)
+    private async Task Configure(string[] rawPaths, bool fromExplorer = false)
     {
-        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
-            throw new InvalidOperationException("Select a local file, folder or drive.");
-        path = Path.GetFullPath(path);
-        if (!Directory.Exists(path) && !File.Exists(path))
-            throw new FileNotFoundException("The selected item isn't available.");
+        var resolved = new List<string>(rawPaths.Length);
+        foreach (string raw in rawPaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (!Path.IsPathFullyQualified(raw) || raw.StartsWith(@"\\", StringComparison.Ordinal))
+                throw new InvalidOperationException("Select local files, folders, or drives.");
+            string full = Path.GetFullPath(raw);
+            if (!Directory.Exists(full) && !File.Exists(full))
+                throw new FileNotFoundException($"Item isn't available: {raw}");
+            if (!resolved.Contains(full, StringComparer.OrdinalIgnoreCase))
+                resolved.Add(full);
+        }
+        if (resolved.Count == 0)
+            throw new InvalidOperationException("Select at least one local file, folder, or drive.");
 
-        source = path;
-        directory = Directory.Exists(path);
-        drive = directory && Path.GetPathRoot(path) == path;
-        var category = ShareCategories.Classify(path, directory, drive);
+        sources = [.. resolved];
+        bundle = sources.Length > 1;
+        string first = sources[0];
+        directory = bundle || Directory.Exists(first);
+        drive = !bundle && directory && Path.GetPathRoot(first) == first;
+        var category = bundle
+            ? ShareCategory.Folder
+            : ShareCategories.Classify(first, directory, drive);
         var defaults = settings.For(category);
 
-        FormTitle.Text = drive ? "Share drive" : directory ? "Share folder" : "Share file";
-        SourceIcon.Glyph = ShareCategories.Glyph(category);
-        SourceName.Text = drive ? $"Drive {path[0]}" : Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-        SourcePath.Text = path;
-        SourceCategoryText.Text = ShareCategories.Title(category);
+        string heroTitle = bundle ? $"Share {sources.Length} items" : drive ? "Share drive" : directory ? "Share folder" : "Share file";
+        SourceIcon.Glyph = bundle ? "\uE8F1" : ShareCategories.Glyph(category);
+        SourceName.Text = bundle
+            ? $"{sources.Length} selected items"
+            : drive ? $"Drive {first[0]}" : Path.GetFileName(Path.TrimEndingDirectorySeparator(first));
+        SourcePath.Text = bundle
+            ? string.Join(", ", sources.Take(3).Select(p => Path.GetFileName(Path.TrimEndingDirectorySeparator(p)))) + (sources.Length > 3 ? $" +{sources.Length - 3} more" : "")
+            : first;
+        SourceCategoryText.Text = bundle ? "Batch" : ShareCategories.Title(category);
 
         ConfirmDrive.Visibility = When(drive);
         ConfirmDrive.IsChecked = false;
@@ -49,8 +67,9 @@ public sealed partial class MainWindow
         ExpiryDay.Date = tomorrow;
         ExpiryTime.Time = new TimeSpan(tomorrow.Hour, tomorrow.Minute, 0);
 
-        AccessCard.Visibility = When(directory);
-        Access.SelectedIndex = directory && defaults.Access == "readwrite" ? 1 : 0;
+        bool allowWrite = directory && !bundle;
+        AccessCard.Visibility = When(allowWrite);
+        Access.SelectedIndex = allowWrite && defaults.Access == "readwrite" ? 1 : 0;
         UpdateAccessHint();
 
         Protect.IsOn = defaults.Protect;
@@ -61,7 +80,8 @@ public sealed partial class MainWindow
         DavState.Text = Dav.IsOn ? "On" : "Off";
 
         Networks.ItemsSource = null;
-        SetPage(Form);
+        SetHero([(heroTitle, null)], showBack: true, pinCompose: true);
+        SetPage(Form, back: false);
 
         var choices = await host.Send<Network[]>(new { op = "networks" });
         Networks.ItemsSource = choices;
@@ -122,11 +142,11 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Confirm that you want to share the entire drive.");
         if (Networks.SelectedItem is not Network network)
             throw new InvalidOperationException("Choose a network connection.");
-        string access = directory && Access.SelectedIndex == 1 ? "readwrite" : "read";
+        string access = directory && !bundle && Access.SelectedIndex == 1 ? "readwrite" : "read";
         var share = await host.Send<Share>(new
         {
             op = "create",
-            path = source,
+            paths = sources,
             ip = network.Ip,
             minutes = GetMinutes(),
             access,
@@ -134,6 +154,11 @@ public sealed partial class MainWindow
             dav = directory && Dav.IsOn,
             confirmDrive = drive && ConfirmDrive.IsChecked == true
         });
+        if (pendingTempFiles != null)
+        {
+            tempFilesByShare[share.Id] = pendingTempFiles;
+            pendingTempFiles = null;
+        }
         live = [share, .. live];
         timer.Start();
         await ShowLink(share, autoCopy);
@@ -142,19 +167,19 @@ public sealed partial class MainWindow
     private async Task ShowLink(Share share, bool autoCopy)
     {
         selected = share;
-        passwordVisible = true;
-        showingWebDav = false;
+        pinVisible = true;
 
-        ResultTitle.Text = "Active";
         ResultName.Text = share.Name;
-        var category = ShareCategories.Classify(share.Path, share.Directory, share.Drive);
-        ResultItemIcon.Glyph = ShareCategories.Glyph(category);
+        var category = share.Bundle
+            ? ShareCategory.Folder
+            : ShareCategories.Classify(share.Path, share.Directory, share.Drive);
+        ResultItemIcon.Glyph = share.Bundle ? "\uE8F1" : ShareCategories.Glyph(category);
 
         bool canWrite = share.Access == "readwrite";
         ResultAccessText.Text = canWrite ? "Read & write" : "Read";
         ResultAccessIcon.Glyph = canWrite ? "\uE70F" : "\uE890";
 
-        ResultProtectText.Text = share.Protect ? "Password" : "Link only";
+        ResultProtectText.Text = share.Protect ? "PIN" : "Open";
         ResultProtectIcon.Glyph = share.Protect ? "\uE72E" : "\uE785";
         ResultExpiry.Text = $"Until {share.End:MMM d}, {share.End:t}";
 
@@ -163,79 +188,50 @@ public sealed partial class MainWindow
         QrSection.Visibility = When(!local);
         Instructions.Text = local
             ? "This link works on this PC only."
-            : "Scan on your phone or open the link on the same network.";
-
-        BrowserCredentials.Visibility = When(share.Protect && share.Password != null);
-        BrowserUser.Text = share.Username ?? "clutch";
+            : "Scan to open in a browser on the same network.";
 
         bool hasDav = share.DavUrl != null;
-        ModeSwitcher.Visibility = When(hasDav);
+        ResultDavRow.Visibility = When(hasDav);
         if (hasDav)
         {
             DavAddress.Text = share.DavUrl!;
-            DavUser.Text = share.Username ?? "clutch";
-            DavCredentials.Visibility = When(share.Protect && share.Password != null);
-            DavGuestRow.Visibility = When(!share.Protect);
-            if (share.Protect)
-            {
-                DavModeTitle.Text = "Sign in as Registered User";
-                DavModeHint.Text = "In Files, Finder, or your WebDAV app, connect to the address below using Registered User with the username and temporary password.";
-            }
-            else
-            {
-                DavModeTitle.Text = "Connect as Guest";
-                DavModeHint.Text = "No password is required. Select Guest / Anonymous in your WebDAV client — access is secured by the private address below.";
-            }
+            DavInlineHint.Text = share.Protect
+                ? "Registered User: enter any username (e.g. clutch) and the PIN below."
+                : "Guest access (no password needed).";
         }
 
-        UpdatePasswordDisplay();
-        UpdateResultTabs();
-        SetPage(Result);
+        bool hasPin = share.Protect && share.Password != null;
+        ResultPinRow.Visibility = When(hasPin);
+        if (hasPin)
+        {
+            PinHint.Text = hasDav
+                ? "Enter this code on the webpage, or as the WebDAV password with any username."
+                : "Recipients enter this 6-digit code on the webpage.";
+        }
 
-        if (autoCopy && Copy(share.Url, "Link copied"))
-            ResultTitle.Text = "Copied";
+        UpdatePinDisplay();
+        string status = "Live";
+        SetHero([("Active share", null)], showBack: true, statusText: status, pinResult: true);
+        SetPage(Result, back: false);
+
+        if (autoCopy && Copy(share.Url, "Link copied", CopyLinkIcon))
+            HeroStatusText.Text = "Copied";
         if (!local)
             Code.Source = RenderQr(await host.Send<Qr>(new { op = "qr", share.Id }));
     }
 
-    private void UpdatePasswordDisplay()
+    private void UpdatePinDisplay()
     {
         string raw = selected?.Password ?? "";
-        string shown = passwordVisible ? raw : new string('•', Math.Max(8, raw.Length));
-        BrowserPass.Text = shown;
-        DavPass.Text = shown;
-        string glyph = passwordVisible ? "\uED1A" : "\uE7B3";
-        RevealBrowserIcon.Glyph = glyph;
-        RevealDavIcon.Glyph = glyph;
-    }
-
-    private void UpdateResultTabs()
-    {
-        bool showDav = showingWebDav && selected?.DavUrl != null;
-        BrowserPanel.Visibility = When(!showDav);
-        WebDavPanel.Visibility = When(showDav);
-        var activeStyle = (Style)Application.Current.Resources["SegmentActive"];
-        var inactiveStyle = (Style)Application.Current.Resources["SegmentInactive"];
-        TabBrowser.Style = showDav ? inactiveStyle : activeStyle;
-        TabWebDav.Style = showDav ? activeStyle : inactiveStyle;
-    }
-
-    private void TabBrowser_Click(object sender, RoutedEventArgs e)
-    {
-        showingWebDav = false;
-        UpdateResultTabs();
-    }
-
-    private void TabWebDav_Click(object sender, RoutedEventArgs e)
-    {
-        showingWebDav = true;
-        UpdateResultTabs();
+        string formatted = raw.Length == 6 ? $"{raw[..3]} {raw[3..]}" : raw;
+        PinDisplay.Text = pinVisible ? formatted : "••• •••";
+        RevealPinIcon.Glyph = pinVisible ? "\uED1A" : "\uE7B3";
     }
 
     private void ToggleReveal_Click(object sender, RoutedEventArgs e)
     {
-        passwordVisible = !passwordVisible;
-        UpdatePasswordDisplay();
+        pinVisible = !pinVisible;
+        UpdatePinDisplay();
     }
 
     private static WriteableBitmap RenderQr(Qr qr)
@@ -265,7 +261,7 @@ public sealed partial class MainWindow
         return bitmap;
     }
 
-    private bool Copy(string value, string confirmation)
+    private bool Copy(string value, string confirmation, FontIcon? feedbackIcon = null)
     {
         try
         {
@@ -277,6 +273,7 @@ public sealed partial class MainWindow
                 IsRoamable = false
             })) throw new InvalidOperationException();
             Message(confirmation);
+            if (feedbackIcon != null) _ = FlashCheckmarkAsync(feedbackIcon);
             return true;
         }
         catch (Exception)
@@ -286,8 +283,28 @@ public sealed partial class MainWindow
         }
     }
 
-    private void Copy_Click(object sender, RoutedEventArgs e) => Copy(selected!.Url, "Link copied");
-    private void User_Click(object sender, RoutedEventArgs e) => Copy(selected!.Username ?? "clutch", "Username copied");
-    private void Password_Click(object sender, RoutedEventArgs e) => Copy(selected!.Password!, "Password copied");
-    private void Dav_Click(object sender, RoutedEventArgs e) => Copy(selected!.DavUrl!, "WebDAV address copied");
+    private static async Task FlashCheckmarkAsync(FontIcon icon)
+    {
+        icon.Glyph = "\uE73E";
+        var ct = new CompositeTransform();
+        icon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        icon.RenderTransform = ct;
+        var sb = new Storyboard();
+        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
+        var popX = new DoubleAnimation { From = 0.75, To = 1.0, Duration = TimeSpan.FromMilliseconds(180), EasingFunction = ease };
+        var popY = new DoubleAnimation { From = 0.75, To = 1.0, Duration = TimeSpan.FromMilliseconds(180), EasingFunction = ease };
+        Storyboard.SetTarget(popX, ct);
+        Storyboard.SetTargetProperty(popX, "ScaleX");
+        Storyboard.SetTarget(popY, ct);
+        Storyboard.SetTargetProperty(popY, "ScaleY");
+        sb.Children.Add(popX);
+        sb.Children.Add(popY);
+        sb.Begin();
+        await Task.Delay(1200);
+        icon.Glyph = "\uE8C8";
+    }
+
+    private void Copy_Click(object sender, RoutedEventArgs e) => Copy(selected!.Url, "Link copied", CopyLinkIcon);
+    private void Password_Click(object sender, RoutedEventArgs e) => Copy(selected!.Password!, "PIN copied", CopyPinIcon);
+    private void Dav_Click(object sender, RoutedEventArgs e) => Copy(selected!.DavUrl!, "WebDAV address copied", CopyDavIcon);
 }

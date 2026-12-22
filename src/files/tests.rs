@@ -248,3 +248,40 @@ fn confined_writes_enforce_scope_boundaries() -> io::Result<()> {
     assert!(single.remove("").is_err());
     Ok(())
 }
+
+#[test]
+fn virtual_bundle_exposes_selected_items_and_zips_cleanly() -> io::Result<()> {
+    let dir = tempdir()?;
+    let a = dir.path().join("alpha.txt");
+    let sub = dir.path().join("pics");
+    fs::create_dir(&sub)?;
+    let b = sub.join("alpha.txt");
+    let secret = dir.path().join("unselected.txt");
+    fs::write(&a, b"one")?;
+    fs::write(&b, b"two")?;
+    fs::write(&secret, b"nope")?;
+
+    let bundle = Scope::open_many(&[a, b, sub])?;
+    assert!(bundle.is_bundle() && bundle.is_dir() && !bundle.is_drive());
+    assert_eq!(bundle.item_count(), 3);
+    let entries = bundle.list("")?;
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].name, "pics");
+    assert_eq!(entries[1].name, "alpha (1).txt");
+    assert_eq!(entries[2].name, "alpha.txt");
+    assert_eq!(io::read_to_string(bundle.file("alpha.txt")?)?, "one");
+    assert_eq!(io::read_to_string(bundle.file("alpha (1).txt")?)?, "two");
+    assert_eq!(io::read_to_string(bundle.file("pics/alpha.txt")?)?, "two");
+    assert!(bundle.file("unselected.txt").is_err());
+    assert!(bundle.write_file("new.txt").is_err());
+
+    let mut zipped = Vec::new();
+    bundle.zip("", &mut zipped)?;
+    let mut archive = ZipArchive::new(Cursor::new(zipped))?;
+    let mut text = String::new();
+    archive
+        .by_name("3 items/alpha (1).txt")?
+        .read_to_string(&mut text)?;
+    assert_eq!(text, "two");
+    Ok(())
+}

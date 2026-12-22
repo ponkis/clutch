@@ -33,6 +33,12 @@
     <symbol id="trash" viewBox="0 0 24 24">
       <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
+    <symbol id="lock" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="29" fill="#e4ebff"/>
+      <path d="M23 29v-5a9 9 0 0 1 18 0v5" fill="none" stroke="#2559ed" stroke-width="4" stroke-linecap="round"/>
+      <rect x="18" y="29" width="28" height="20" rx="5" fill="#2559ed"/>
+      <circle cx="32" cy="39" r="3" fill="white"/>
+    </symbol>
     <linearGradient id="folder-front" x1="0" y1="0" x2=".35" y2="1">
       <stop stop-color="#6dafff"/>
       <stop offset="1" stop-color="#2559ed"/>

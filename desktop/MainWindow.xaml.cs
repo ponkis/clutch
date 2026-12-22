@@ -1,11 +1,16 @@
 using Microsoft.UI;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.UI;
 using Windows.UI.ViewManagement;
@@ -16,23 +21,63 @@ public sealed partial class MainWindow : Window
 {
     private const int FixedWidthDip = 620;
     private const int FixedHeightDip = 680;
+    private const nuint SubclassId = 0x434C5443; // 'CLTC'
+    private const uint WM_GETMINMAXINFO = 0x0024;
+    private const uint WM_NCLBUTTONDBLCLK = 0x00A3;
+    private const uint WM_SYSCOMMAND = 0x0112;
+    private const nuint SC_MAXIMIZE = 0xF030;
+    private const int GWL_STYLE = -16;
+    private const nint WS_MAXIMIZEBOX = 0x00010000;
+    private const nint WS_THICKFRAME = 0x00040000;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    private delegate nint SubclassProc(nint hwnd, uint msg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize;
+    }
 
     private readonly HostClient host = new();
     private readonly UISettings uiSettings = new();
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(3.2) };
+    private readonly Dictionary<string, string[]> tempFilesByShare = new();
     private readonly nint hwnd;
+    private readonly SubclassProc subclassDelegate;
     private Preferences settings = Preferences.Read();
     private Share[] live = [];
     private Share? selected;
+    private string[]? pendingTempFiles;
     private Color accentColor;
     private uint lastDpi;
-    private bool exiting, asking, refreshing, busy, initialized;
+    private int lockedWidthPx, lockedHeightPx;
+    private bool exiting, asking, refreshing, busy, initialized, dropActive, heroElevated;
+    private Storyboard? arrowBounce;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint newLong);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("comctl32.dll")]
+    private static extern bool SetWindowSubclass(nint hwnd, SubclassProc proc, nuint id, nuint refData);
+    [DllImport("comctl32.dll")]
+    private static extern bool RemoveWindowSubclass(nint hwnd, SubclassProc proc, nuint id);
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hwnd, uint msg, nuint wParam, nint lParam);
 
     public MainWindow()
     {
@@ -42,12 +87,19 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleStrip);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico"));
 
-        // Lock window to a fixed, non-resizable, non-maximizable scale across all views.
+        // Hard-lock window size and disable maximize (including titlebar double-click, Win+Up, and Snap).
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsResizable = false;
             presenter.IsMaximizable = false;
         }
+        nint style = GetWindowLongPtr(hwnd, GWL_STYLE);
+        SetWindowLongPtr(hwnd, GWL_STYLE, style & ~(WS_MAXIMIZEBOX | WS_THICKFRAME));
+        SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
+        subclassDelegate = HandleWindowMessage;
+        SetWindowSubclass(hwnd, subclassDelegate, SubclassId, 0);
+
         Notice.Shadow = new ThemeShadow();
         Notice.Translation = new System.Numerics.Vector3(0, 0, 32);
 
@@ -63,7 +115,15 @@ public sealed partial class MainWindow : Window
                 ApplyFixedWindowSize(center: false);
         };
         AppWindow.Closing += OnClosing;
-        Closed += (_, _) => { timer.Stop(); dismiss.Stop(); host.Dispose(); };
+        Closed += (_, _) =>
+        {
+            RemoveWindowSubclass(hwnd, subclassDelegate, SubclassId);
+            timer.Stop();
+            dismiss.Stop();
+            arrowBounce?.Stop();
+            CleanupAllTempFiles();
+            host.Dispose();
+        };
         dismiss.Tick += (_, _) => { Notice.IsOpen = false; dismiss.Stop(); };
         timer.Tick += async (_, _) =>
         {
@@ -75,6 +135,23 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private nint HandleWindowMessage(nint window, uint msg, nuint wParam, nint lParam, nuint id, nuint refData)
+    {
+        if (msg == WM_NCLBUTTONDBLCLK)
+            return 0;
+        if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_MAXIMIZE)
+            return 0;
+        if (msg == WM_GETMINMAXINFO && lParam != 0 && lockedWidthPx > 0 && lockedHeightPx > 0)
+        {
+            var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            mmi.ptMinTrackSize.X = mmi.ptMaxTrackSize.X = lockedWidthPx;
+            mmi.ptMinTrackSize.Y = mmi.ptMaxTrackSize.Y = lockedHeightPx;
+            Marshal.StructureToPtr(mmi, lParam, false);
+            return 0;
+        }
+        return DefSubclassProc(window, msg, wParam, lParam);
+    }
+
     private void ApplyFixedWindowSize(bool center)
     {
         uint dpi = GetDpiForWindow(hwnd);
@@ -84,6 +161,8 @@ public sealed partial class MainWindow : Window
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int w = Math.Min((int)Math.Round(FixedWidthDip * scale), area.Width);
         int h = Math.Min((int)Math.Round(FixedHeightDip * scale), area.Height);
+        lockedWidthPx = w;
+        lockedHeightPx = h;
         int x = center ? area.X + (area.Width - w) / 2 : AppWindow.Position.X;
         int y = center ? area.Y + (area.Height - h) / 2 : AppWindow.Position.Y;
         AppWindow.MoveAndResize(new RectInt32(
@@ -122,6 +201,7 @@ public sealed partial class MainWindow : Window
             || (Root.ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
         ResultIconBadge.Background = new SolidColorBrush(WithAlpha(accent, 0x26));
         ResultItemIcon.Foreground = new SolidColorBrush(isLight ? dark1 : light2);
+        HeroStatusDot.Fill = new SolidColorBrush(isLight ? dark1 : light2);
     }
 
     private static Color WithAlpha(Color color, byte alpha) =>
@@ -133,15 +213,15 @@ public sealed partial class MainWindow : Window
         (byte)Math.Round(a.G + (b.G - a.G) * t),
         (byte)Math.Round(a.B + (b.B - a.B) * t));
 
-    internal async void Present(string? path)
+    internal async void Present(string[]? paths)
     {
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         Activate();
         SetForegroundWindow(hwnd);
         if (asking || busy) return;
-        if (path == null) await Run(ShowHome);
-        else await Run(() => Configure(path, fromExplorer: true));
+        if (paths == null || paths.Length == 0) await Run(ShowHome);
+        else await Run(() => Configure(paths, fromExplorer: true));
     }
 
     private async Task Run(Func<Task> operation)
@@ -153,25 +233,146 @@ public sealed partial class MainWindow : Window
         try { await operation(); }
         catch (Exception ex)
         {
-            if (!initialized) SetPage(Home);
+            if (!initialized) SetPage(Home, back: false);
             ShowError(ex);
         }
         finally { busy = false; Pages.IsHitTestVisible = true; }
     }
 
-    private void SetPage(FrameworkElement page)
+    private void SetHero(
+        IEnumerable<(string Label, Action? Click)> crumbs,
+        bool showBack,
+        bool showSettingsBtn = false,
+        string? statusText = null,
+        bool pinCompose = false,
+        bool pinResult = false)
     {
+        HeroBack.Visibility = When(showBack);
+        HeroSettingsBtn.Visibility = When(showSettingsBtn);
+        HeroStatusPill.Visibility = When(statusText != null);
+        if (statusText != null) HeroStatusText.Text = statusText;
+        HeroComposePin.Visibility = When(pinCompose);
+        HeroResultPin.Visibility = When(pinResult);
+
+        HeroTitleHost.Children.Clear();
+        int i = 0;
+        foreach (var (label, click) in crumbs)
+        {
+            if (i > 0)
+            {
+                HeroTitleHost.Children.Add(new FontIcon
+                {
+                    Glyph = "\uE76C",
+                    FontSize = 14,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                });
+            }
+            if (click != null)
+            {
+                HeroTitleHost.Children.Add(new BreadcrumbLink(label, click));
+            }
+            else
+            {
+                HeroTitleHost.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 26,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            i++;
+        }
+    }
+
+    private void SetPage(FrameworkElement page, bool back = false)
+    {
+        bool wasDifferent = page.Visibility != Visibility.Visible;
         foreach (var child in Pages.Children)
             child.Visibility = child == page ? Visibility.Visible : Visibility.Collapsed;
         Scroll.ChangeView(null, 0, null, true);
+        SetHeroDivider(false);
         if (page != Result)
         {
             selected = null;
-            Link.Text = BrowserUser.Text = BrowserPass.Text = "";
-            DavAddress.Text = DavUser.Text = DavPass.Text = "";
+            Link.Text = DavAddress.Text = PinDisplay.Text = "";
             Code.Source = null;
         }
+        if (page != Form && page != Result)
+        {
+            CleanupPendingTempFiles();
+        }
+        if (wasDifferent && initialized)
+            AnimateEnter(page, back);
         initialized = true;
+    }
+
+    private static void AnimateEnter(FrameworkElement target, bool back)
+    {
+        if (target.RenderTransform is not CompositeTransform ct)
+        {
+            ct = new CompositeTransform();
+            target.RenderTransform = ct;
+        }
+        var sb = new Storyboard();
+        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
+
+        var fade = new DoubleAnimation
+        {
+            From = 0,
+            To = 1,
+            Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(fade, target);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        sb.Children.Add(fade);
+
+        var slide = new DoubleAnimation
+        {
+            From = back ? -14 : 16,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(220),
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(slide, ct);
+        Storyboard.SetTargetProperty(slide, back ? "TranslateX" : "TranslateY");
+        if (back) ct.TranslateY = 0; else ct.TranslateX = 0;
+        sb.Children.Add(slide);
+        sb.Begin();
+    }
+
+    private void Scroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        bool elevated = Scroll.VerticalOffset > 2;
+        if (elevated != heroElevated) SetHeroDivider(elevated);
+    }
+
+    private void SetHeroDivider(bool elevated)
+    {
+        heroElevated = elevated;
+        var sb = new Storyboard();
+        var anim = new DoubleAnimation
+        {
+            To = elevated ? 1 : 0,
+            Duration = TimeSpan.FromMilliseconds(140)
+        };
+        Storyboard.SetTarget(anim, HeroScrollDivider);
+        Storyboard.SetTargetProperty(anim, "Opacity");
+        sb.Children.Add(anim);
+        sb.Begin();
+    }
+
+    private async void HeroBack_Click(object sender, RoutedEventArgs e)
+    {
+        if (SettingsView.Visibility == Visibility.Visible)
+        {
+            await HandleSettingsBack();
+            return;
+        }
+        await Run(() => ShowHome(back: true));
     }
 
     private void Message(string text, InfoBarSeverity severity = InfoBarSeverity.Success)
@@ -180,19 +381,37 @@ public sealed partial class MainWindow : Window
         Notice.Severity = severity;
         Notice.Message = text;
         Notice.IsOpen = true;
+
+        var sb = new Storyboard();
+        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
+        var fade = new DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(160), EasingFunction = ease };
+        Storyboard.SetTarget(fade, NoticeHost);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        sb.Children.Add(fade);
+        var slide = new DoubleAnimation { From = 18, To = 0, Duration = TimeSpan.FromMilliseconds(200), EasingFunction = ease };
+        Storyboard.SetTarget(slide, NoticeTransform);
+        Storyboard.SetTargetProperty(slide, "TranslateY");
+        sb.Children.Add(slide);
+        sb.Begin();
+
         if (severity is InfoBarSeverity.Success or InfoBarSeverity.Informational)
             dismiss.Start();
     }
 
     private void ShowError(Exception error) => Message(error.Message, InfoBarSeverity.Error);
 
-    private async Task ShowHome()
+    private Task ShowHome() => ShowHome(back: false);
+
+    private async Task ShowHome(bool back)
     {
-        SetPage(Home);
+        SetHero([("Share nearby", null)], showBack: false, showSettingsBtn: true);
+        SetPage(Home, back);
         TurboLabel.Text = settings.Turbo ? "Turbo mode is on" : "Turbo mode is off";
-        ExplorerLabel.Text = ExplorerMenu.Enabled
-            ? "Share with Clutch is available in File Explorer."
-            : "Set up right-click sharing and choose category defaults.";
+        ExplorerLabel.Text = ExplorerMenu.ModernEnabled
+            ? "Share with Clutch is active in the Windows 11 File Explorer menu."
+            : ExplorerMenu.LegacyEnabled
+                ? "Share with Clutch is available in File Explorer (Show more options)."
+                : "Set up right-click sharing and choose category defaults.";
         await Refresh(force: true);
     }
 
@@ -201,11 +420,13 @@ public sealed partial class MainWindow : Window
         var items = await host.Send<Share[]>(new { op = "list" });
         if (items.Length == 0) timer.Stop();
         else timer.Start();
+        CleanupExpiredShareTempFiles(items);
+
         bool changed = force || !live.SequenceEqual(items);
         live = items;
         if (selected != null && live.All(item => item.Id != selected.Id))
         {
-            await ShowHome();
+            await ShowHome(back: true);
             Message("That link has expired.", InfoBarSeverity.Informational);
             return;
         }
@@ -229,7 +450,7 @@ public sealed partial class MainWindow : Window
         var name = new TextBlock
         {
             Text = share.Name,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         var info = new TextBlock { Text = Summary(share), Style = (Style)Application.Current.Resources["Hint"] };
@@ -246,29 +467,80 @@ public sealed partial class MainWindow : Window
         details.Click += async (_, _) => await Run(() => ShowLink(share, false));
         var copy = new Button { Content = "Copy link", Style = (Style)Application.Current.Resources["Choice"], Padding = new Thickness(12, 6, 12, 6) };
         copy.Click += (_, _) => Copy(share.Url, "Link copied");
-        var stop = new Button { Content = "Stop", Style = (Style)Application.Current.Resources["Choice"], Padding = new Thickness(12, 6, 12, 6) };
+        var stop = new Button { Content = "Stop", Style = (Style)Application.Current.Resources["DangerButton"], Padding = new Thickness(12, 6, 12, 6) };
         stop.Click += async (_, _) => await Run(() => Stop(share.Id));
         Grid.SetColumn(copy, 1);
         Grid.SetColumn(stop, 2);
         row.Children.Add(details);
         row.Children.Add(copy);
         row.Children.Add(stop);
-        return new Border { Style = (Style)Application.Current.Resources["SettingsCardBorder"], MinHeight = 56, Padding = new Thickness(10, 8, 10, 8), Child = row };
+        return new Border
+        {
+            Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            MinHeight = 56,
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = row
+        };
     }
 
     private static string Summary(Share share)
     {
         var access = share.Access == "readwrite" ? "Read & write" : "Read";
         var dav = share.DavUrl != null ? "  ·  WebDAV" : "";
+        var pin = share.Protect ? "  ·  PIN" : "";
         var transfers = share.Downloads == 0 ? "" : $"  ·  {share.Downloads} started";
-        return $"{access}{dav}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
+        return $"{access}{dav}{pin}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
     }
 
     private async Task Stop(string? id)
     {
-        if (id == null) await host.Send<object?>(new { op = "stopAll" });
-        else await host.Send<object?>(new { op = "stop", id });
-        await ShowHome();
+        if (id == null)
+        {
+            await host.Send<object?>(new { op = "stopAll" });
+            CleanupAllTempFiles();
+        }
+        else
+        {
+            await host.Send<object?>(new { op = "stop", id });
+            CleanupTempFilesForShare(id);
+        }
+        await ShowHome(back: true);
+    }
+
+    private void CleanupPendingTempFiles()
+    {
+        if (pendingTempFiles == null) return;
+        DeleteTempFiles(pendingTempFiles);
+        pendingTempFiles = null;
+    }
+
+    private void CleanupTempFilesForShare(string id)
+    {
+        if (tempFilesByShare.Remove(id, out var files))
+            DeleteTempFiles(files);
+    }
+
+    private void CleanupExpiredShareTempFiles(Share[] active)
+    {
+        var ids = active.Select(s => s.Id).ToHashSet();
+        foreach (var stale in tempFilesByShare.Keys.Where(k => !ids.Contains(k)).ToList())
+            CleanupTempFilesForShare(stale);
+    }
+
+    private void CleanupAllTempFiles()
+    {
+        CleanupPendingTempFiles();
+        foreach (var files in tempFilesByShare.Values)
+            DeleteTempFiles(files);
+        tempFilesByShare.Clear();
+    }
+
+    private static void DeleteTempFiles(IEnumerable<string> files)
+    {
+        foreach (string file in files)
+        {
+            try { if (File.Exists(file)) File.Delete(file); } catch { }
+        }
     }
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -301,7 +573,7 @@ public sealed partial class MainWindow : Window
         finally { asking = false; }
     }
 
-    private async void Home_Click(object sender, RoutedEventArgs e) => await Run(ShowHome);
+    private async void Home_Click(object sender, RoutedEventArgs e) => await Run(() => ShowHome(back: true));
     private async void Stop_Click(object sender, RoutedEventArgs e) => await Run(() => Stop(selected!.Id));
     private async void StopAll_Click(object sender, RoutedEventArgs e) => await Run(() => Stop(null));
     private async void Settings_Click(object sender, RoutedEventArgs e) => await Run(OpenSettingsRoot);
@@ -311,7 +583,9 @@ public sealed partial class MainWindow : Window
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
         picker.FileTypeFilter.Add("*");
-        if (await picker.PickSingleFileAsync() is { } file) await Configure(file.Path);
+        var picked = await picker.PickMultipleFilesAsync();
+        if (picked is { Count: > 0 })
+            await Configure(picked.Select(f => f.Path).ToArray());
     });
 
     private async void Folder_Click(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -319,7 +593,8 @@ public sealed partial class MainWindow : Window
         var picker = new FolderPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
         picker.FileTypeFilter.Add("*");
-        if (await picker.PickSingleFolderAsync() is { } folder) await Configure(folder.Path);
+        if (await picker.PickSingleFolderAsync() is { } folder)
+            await Configure([folder.Path]);
     });
 
     private async void Path_Click(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -336,7 +611,7 @@ public sealed partial class MainWindow : Window
         };
         dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            await Configure(input.Text.Trim().Trim('"'));
+            await Configure([input.Text.Trim().Trim('"')]);
     });
 
     private void Drive_Click(object sender, RoutedEventArgs e)
@@ -348,7 +623,7 @@ public sealed partial class MainWindow : Window
                 d.DriveType is DriveType.Fixed or DriveType.Removable && d.IsReady))
             {
                 var item = new MenuFlyoutItem { Text = $"{drive.Name}   {drive.VolumeLabel}" };
-                item.Click += async (_, _) => await Run(() => Configure(drive.Name));
+                item.Click += async (_, _) => await Run(() => Configure([drive.Name]));
                 menu.Items.Add(item);
             }
             menu.ShowAt((FrameworkElement)sender);
@@ -356,24 +631,175 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { ShowError(ex); }
     }
 
+    // --- Ctrl+V Clipboard Paste (Explorer files/folders, screenshots/images, paths, plain text) ---
+    private async void Paste_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (Home.Visibility != Visibility.Visible || busy || asking) return;
+        if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox) return;
+        args.Handled = true;
+        await Run(PasteFromClipboard);
+    }
+
+    private async Task PasteFromClipboard()
+    {
+        var content = Clipboard.GetContent();
+        if (content.Contains(StandardDataFormats.StorageItems))
+        {
+            var items = await content.GetStorageItemsAsync();
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            if (paths.Length > 0)
+            {
+                await Configure(paths);
+                return;
+            }
+        }
+        if (content.Contains(StandardDataFormats.Bitmap))
+        {
+            var bitmapRef = await content.GetBitmapAsync();
+            using var srcStream = await bitmapRef.OpenReadAsync();
+            var decoder = await BitmapDecoder.CreateAsync(srcStream);
+            using var softwareBitmap = await decoder.GetSoftwareBitmapAsync();
+            string tempDir = Path.Combine(Path.GetTempPath(), "Clutch", "clipboard");
+            Directory.CreateDirectory(tempDir);
+            string filePath = Path.Combine(tempDir, $"Screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            var storageFolder = await StorageFolder.GetFolderFromPathAsync(tempDir);
+            var storageFile = await storageFolder.CreateFileAsync(Path.GetFileName(filePath), CreationCollisionOption.GenerateUniqueName);
+            using (var outStream = await storageFile.OpenAsync(FileAccessMode.ReadWrite))
+            {
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream);
+                encoder.SetSoftwareBitmap(softwareBitmap);
+                await encoder.FlushAsync();
+            }
+            pendingTempFiles = [storageFile.Path];
+            await Configure([storageFile.Path]);
+            return;
+        }
+        if (content.Contains(StandardDataFormats.Text))
+        {
+            string text = await content.GetTextAsync();
+            if (string.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException("Clipboard is empty.");
+            var candidatePaths = text
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim().Trim('"'))
+                .ToArray();
+            if (candidatePaths.Length > 0 && candidatePaths.All(p => Path.IsPathFullyQualified(p) && (File.Exists(p) || Directory.Exists(p))))
+            {
+                await Configure(candidatePaths);
+                return;
+            }
+            // Convert plain text clipboard snippet into a shareable .txt note.
+            string tempDir = Path.Combine(Path.GetTempPath(), "Clutch", "clipboard");
+            Directory.CreateDirectory(tempDir);
+            string notePath = Path.Combine(tempDir, $"Note-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            await File.WriteAllTextAsync(notePath, text);
+            pendingTempFiles = [notePath];
+            await Configure([notePath]);
+            return;
+        }
+        Message("Copy files, a screenshot, or text first, then press Ctrl+V.", InfoBarSeverity.Informational);
+    }
+
+    // --- DropZone Drag & Drop Animations ---
+    private void DropZone_DragEnter(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        SetDropVisualState(active: true);
+    }
+
     private void DropZone_DragOver(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.AcceptedOperation = DataPackageOperation.Link;
         e.DragUIOverride.Caption = "Share with Clutch";
-        DropZone.BorderBrush = new SolidColorBrush(accentColor);
+        if (!dropActive) SetDropVisualState(active: true);
     }
 
-    private void DropZone_DragLeave(object sender, DragEventArgs e) => DropZone.ClearValue(Border.BorderBrushProperty);
+    private void DropZone_DragLeave(object sender, DragEventArgs e) => SetDropVisualState(active: false);
 
     private async void DropZone_Drop(object sender, DragEventArgs e)
     {
-        DropZone_DragLeave(sender, e);
+        SetDropVisualState(active: false);
         await Run(async () =>
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            if (items.Count != 1) throw new InvalidOperationException("Drop one file or folder at a time.");
-            await Configure(items[0].Path);
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            if (paths.Length == 0) throw new InvalidOperationException("Drop at least one local file or folder.");
+            await Configure(paths);
         });
+    }
+
+    private void SetDropVisualState(bool active)
+    {
+        if (dropActive == active) return;
+        dropActive = active;
+
+        if (active)
+        {
+            DropZone.BorderBrush = new SolidColorBrush(accentColor);
+            DropTitle.Text = "Release to share";
+            DropSubtitle.Text = "Drop files or folders to create a share link.";
+            DropButtons.IsHitTestVisible = false;
+        }
+        else
+        {
+            DropZone.ClearValue(Border.BorderBrushProperty);
+            DropTitle.Text = "Drop files or folders here";
+            DropSubtitle.Text = "Drag one or more items, or press Ctrl+V to paste files, screenshots, or text.";
+            DropButtons.IsHitTestVisible = true;
+        }
+
+        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(200);
+        var sb = new Storyboard();
+
+        AddDouble(sb, DropZoneTransform, "ScaleX", active ? 1.015 : 1.0, dur, ease);
+        AddDouble(sb, DropZoneTransform, "ScaleY", active ? 1.015 : 1.0, dur, ease);
+        AddDouble(sb, DropButtons, "Opacity", active ? 0 : 1, TimeSpan.FromMilliseconds(160), ease);
+        AddDouble(sb, DropButtonsTransform, "TranslateY", active ? 14 : 0, dur, ease);
+
+        AddDouble(sb, IllusPapersTransform, "TranslateY", active ? -10 : 0, dur, ease);
+        AddDouble(sb, IllusPapersTransform, "Rotation", active ? -2.5 : 0, dur, ease);
+        AddDouble(sb, IllusFrontTransform, "ScaleY", active ? 0.90 : 1.0, dur, ease);
+        AddDouble(sb, IllusFrontTransform, "SkewX", active ? -4.0 : 0.0, dur, ease);
+        AddDouble(sb, IllusDot1Transform, "ScaleX", active ? 1.28 : 1.0, dur, ease);
+        AddDouble(sb, IllusDot1Transform, "ScaleY", active ? 1.28 : 1.0, dur, ease);
+        AddDouble(sb, IllusPlusTransform, "ScaleX", active ? 1.25 : 1.0, dur, ease);
+        AddDouble(sb, IllusPlusTransform, "ScaleY", active ? 1.25 : 1.0, dur, ease);
+        AddDouble(sb, IllusDot2Transform, "ScaleX", active ? 1.3 : 1.0, dur, ease);
+        AddDouble(sb, IllusDot2Transform, "ScaleY", active ? 1.3 : 1.0, dur, ease);
+        sb.Begin();
+
+        arrowBounce?.Stop();
+        arrowBounce = null;
+        if (active)
+        {
+            arrowBounce = new Storyboard { RepeatBehavior = RepeatBehavior.Forever, AutoReverse = true };
+            var bob = new DoubleAnimation
+            {
+                From = 0,
+                To = -6,
+                Duration = TimeSpan.FromMilliseconds(480),
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            Storyboard.SetTarget(bob, IllusArrowTransform);
+            Storyboard.SetTargetProperty(bob, "TranslateY");
+            arrowBounce.Children.Add(bob);
+            arrowBounce.Begin();
+        }
+        else
+        {
+            var reset = new Storyboard();
+            AddDouble(reset, IllusArrowTransform, "TranslateY", 0, dur, ease);
+            reset.Begin();
+        }
+    }
+
+    private static void AddDouble(Storyboard sb, DependencyObject target, string prop, double to, TimeSpan duration, EasingFunctionBase ease)
+    {
+        var anim = new DoubleAnimation { To = to, Duration = duration, EasingFunction = ease };
+        Storyboard.SetTarget(anim, target);
+        Storyboard.SetTargetProperty(anim, prop);
+        sb.Children.Add(anim);
     }
 }

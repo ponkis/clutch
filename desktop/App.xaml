@@ -7,6 +7,33 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls"/>
             </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="DangerFillBrush" Color="#26E81123"/>
+                    <SolidColorBrush x:Key="DangerFillPointerOverBrush" Color="#40E81123"/>
+                    <SolidColorBrush x:Key="DangerFillPressedBrush" Color="#59E81123"/>
+                    <SolidColorBrush x:Key="DangerBorderBrush" Color="#66FF6B6B"/>
+                    <SolidColorBrush x:Key="DangerForegroundBrush" Color="#FFFF8A8A"/>
+                    <SolidColorBrush x:Key="DangerIconBrush" Color="#FFFF5959"/>
+
+                    <SolidColorBrush x:Key="CautionFillBrush" Color="#1CEAA300"/>
+                    <SolidColorBrush x:Key="CautionBorderBrush" Color="#4AF5B935"/>
+                    <SolidColorBrush x:Key="CautionIconBrush" Color="#FFFFC83D"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="DangerFillBrush" Color="#16C42B1C"/>
+                    <SolidColorBrush x:Key="DangerFillPointerOverBrush" Color="#26C42B1C"/>
+                    <SolidColorBrush x:Key="DangerFillPressedBrush" Color="#3AC42B1C"/>
+                    <SolidColorBrush x:Key="DangerBorderBrush" Color="#55C42B1C"/>
+                    <SolidColorBrush x:Key="DangerForegroundBrush" Color="#FFC42B1C"/>
+                    <SolidColorBrush x:Key="DangerIconBrush" Color="#FFD13438"/>
+
+                    <SolidColorBrush x:Key="CautionFillBrush" Color="#16C48200"/>
+                    <SolidColorBrush x:Key="CautionBorderBrush" Color="#48C48200"/>
+                    <SolidColorBrush x:Key="CautionIconBrush" Color="#FF9D5D00"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="CornerRadius" Value="8"/>
                 <Setter Property="Padding" Value="16"/>
@@ -32,14 +59,12 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
             </Style>
-            <Style x:Key="BreadcrumbButton" TargetType="Button">
-                <Setter Property="Background" Value="Transparent"/>
-                <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="Padding" Value="4,2"/>
-                <Setter Property="CornerRadius" Value="6"/>
-                <Setter Property="FontSize" Value="24"/>
-                <Setter Property="FontWeight" Value="SemiBold"/>
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <Style x:Key="CautionCardBorder" TargetType="Border">
+                <Setter Property="CornerRadius" Value="8"/>
+                <Setter Property="Padding" Value="16,13"/>
+                <Setter Property="Background" Value="{ThemeResource CautionFillBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CautionBorderBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
             </Style>
             <Style x:Key="Hint" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -65,23 +90,58 @@
                 <Setter Property="Padding" Value="16,8"/>
                 <Setter Property="CornerRadius" Value="6"/>
             </Style>
+            <Style x:Key="DangerButton" TargetType="Button">
+                <Setter Property="Padding" Value="16,8"/>
+                <Setter Property="CornerRadius" Value="6"/>
+                <Setter Property="Background" Value="{ThemeResource DangerFillBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource DangerBorderBrush}"/>
+                <Setter Property="Foreground" Value="{ThemeResource DangerForegroundBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter x:Name="ContentPresenter"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}"
+                                Foreground="{TemplateBinding Foreground}"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal"/>
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource DangerFillPointerOverBrush}"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource DangerFillPressedBrush}"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Opacity" Value="0.45"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </ContentPresenter>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="IconCopyButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Padding" Value="10,7"/>
                 <Setter Property="MinHeight" Value="34"/>
                 <Setter Property="CornerRadius" Value="6"/>
-            </Style>
-            <Style x:Key="SegmentActive" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
-                <Setter Property="Padding" Value="12,8"/>
-                <Setter Property="CornerRadius" Value="6"/>
-                <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="HorizontalAlignment" Value="Stretch"/>
-            </Style>
-            <Style x:Key="SegmentInactive" TargetType="Button">
-                <Setter Property="Padding" Value="12,8"/>
-                <Setter Property="CornerRadius" Value="6"/>
-                <Setter Property="Background" Value="Transparent"/>
-                <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="HorizontalAlignment" Value="Stretch"/>
             </Style>
             <Style x:Key="PillBadge" TargetType="Border">
                 <Setter Property="CornerRadius" Value="12"/>

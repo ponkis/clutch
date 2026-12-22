@@ -81,7 +81,7 @@ fn endpoint(url: &str) -> (SocketAddr, &str) {
     (addr, path)
 }
 
-fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, Vec<u8>) {
+fn request_full(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
     let (addr, path) = endpoint(url);
     let mut tcp = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
     tcp.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -103,6 +103,7 @@ fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u1
     input.read_line(&mut line).unwrap();
     let status = line.split_whitespace().nth(1).unwrap().parse().unwrap();
     let mut chunked = false;
+    let mut raw_headers = String::new();
     loop {
         line.clear();
         assert!(input.read_line(&mut line).unwrap() > 0);
@@ -112,6 +113,7 @@ fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u1
         chunked |= line
             .trim()
             .eq_ignore_ascii_case("transfer-encoding: chunked");
+        raw_headers.push_str(&line);
     }
 
     let mut response = Vec::new();
@@ -134,7 +136,12 @@ fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u1
     } else {
         input.read_to_end(&mut response).unwrap();
     }
-    (status, response)
+    (status, raw_headers, response)
+}
+
+fn request_with_body(method: &str, url: &str, headers: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    let (status, _, body) = request_full(method, url, headers, body);
+    (status, body)
 }
 
 fn request(method: &str, url: &str, headers: &str) -> (u16, Vec<u8>) {
@@ -159,30 +166,70 @@ fn protected_folder_and_webdav_stop_together() {
     let share = host.execute(create);
     let url = share["url"].as_str().unwrap();
     let dav = share["davUrl"].as_str().unwrap();
-    let username = share["username"].as_str().unwrap();
-    let password = share["password"].as_str().unwrap();
-    assert_eq!(username, "clutch");
-    assert!(!password.is_empty());
-    let basic = STANDARD.encode(format!("{username}:{password}"));
+    let pin = share["password"].as_str().unwrap();
+    assert_eq!(pin.len(), 6);
+    assert!(pin.chars().all(|c| c.is_ascii_digit()));
+    // Clean, short root WebDAV URL directly on the ephemeral port.
+    assert!(dav.ends_with('/') && !dav.contains("/s/"));
+
+    let basic = STANDARD.encode(format!("clutch:{pin}"));
     let auth = format!("Authorization: Basic {basic}\r\n");
-    // Mobile keyboards auto-capitalize username (e.g. "Clutch" or "Guest").
-    let cap_basic = STANDARD.encode(format!("Guest:{password}"));
-    let cap_auth = format!("Authorization: basic {cap_basic}\r\n");
+    // Any username (even capitalized Guest or blank) with spaced PIN works.
+    let spaced_pin = format!("{} {}", &pin[..3], &pin[3..]);
+    let any_user = STANDARD.encode(format!("Guest:{spaced_pin}"));
+    let any_auth = format!("Authorization: basic {any_user}\r\n");
     let item = "notes%20%26%20plans.txt";
     let download = format!("{url}download?path={item}");
     let preview = format!("{url}preview?path={item}");
 
-    assert_eq!(request("GET", url, "").0, 401);
+    // Unauthenticated browser GET shows the Clutch PIN form (401 HTML, no Basic prompt).
+    let (pin_status, pin_html) = request("GET", url, "");
+    assert_eq!(pin_status, 401);
+    assert!(String::from_utf8(pin_html).unwrap().contains("6-digit PIN"));
     assert_eq!(request("GET", &download, "").0, 401);
-    let wrong = STANDARD.encode(format!("{username}:incorrect"));
-    assert_eq!(
-        request("GET", url, &format!("Authorization: Basic {wrong}\r\n")).0,
-        401
+
+    // Unlocking via the browser PIN form issues a session cookie.
+    let (unlock_status, unlock_headers, _) = request_full(
+        "POST",
+        &format!("{url}unlock"),
+        "Content-Type: application/x-www-form-urlencoded\r\n",
+        format!("pin={pin}&next=").as_bytes(),
     );
+    assert_eq!(unlock_status, 303);
+    let set_cookie = unlock_headers
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        .unwrap();
+    let cookie_pair = set_cookie
+        .split_once(':')
+        .unwrap()
+        .1
+        .trim()
+        .split(';')
+        .next()
+        .unwrap();
+    let cookie_header = format!("Cookie: {cookie_pair}\r\n");
+    assert_eq!(request("GET", url, &cookie_header).0, 200);
+    assert_eq!(
+        request("GET", &preview, &cookie_header),
+        (200, b"Clutch".to_vec())
+    );
+
+    let wrong = STANDARD.encode("clutch:000000");
+    if pin != "000000" {
+        assert_eq!(
+            request(
+                "GET",
+                &download,
+                &format!("Authorization: Basic {wrong}\r\n")
+            )
+            .0,
+            401
+        );
+    }
     assert_eq!(request("GET", url, &auth).0, 200);
-    assert_eq!(request("GET", url, &cap_auth).0, 200);
+    assert_eq!(request("GET", url, &any_auth).0, 200);
     assert_eq!(request("HEAD", &download, &auth), (200, vec![]));
-    assert_eq!(request("GET", &preview, &auth), (200, b"Clutch".to_vec()));
     let range = format!("{auth}Range: bytes=1-3\r\n");
     assert_eq!(request("GET", &download, &range), (206, b"lut".to_vec()));
     assert_eq!(request("GET", &format!("{url}zip?path="), &auth).0, 200);
@@ -199,11 +246,13 @@ fn protected_folder_and_webdav_stop_together() {
     let (status, xml) = request_with_body(
         "PROPFIND",
         dav,
-        &format!("{cap_auth}Depth: 1\r\n"),
+        &format!("{any_auth}Depth: 1\r\n"),
         xml_probe,
     );
     assert_eq!(status, 207);
-    assert!(String::from_utf8(xml).unwrap().contains(item));
+    let xml_str = String::from_utf8(xml).unwrap();
+    assert!(xml_str.contains("<D:href>/</D:href>"));
+    assert!(xml_str.contains(&format!("/{item}")));
     let dav_file = format!("{dav}{item}");
     assert_eq!(request("GET", &dav_file, &auth), (200, b"Clutch".to_vec()));
     assert_eq!(request("DELETE", &dav_file, &auth).0, 405);
@@ -217,7 +266,6 @@ fn protected_folder_and_webdav_stop_together() {
     host.execute(json!({"op":"stop","id":share["id"]}));
     assert_eq!(host.execute(json!({"op":"list"})), json!([]));
     assert_eq!(endpoint(url).0, endpoint(dav).0);
-    // Cancellation wakes a separate listener task. Allow it to run.
     for _ in 0..20 {
         if TcpStream::connect_timeout(&endpoint(url).0, TIMEOUT).is_err() {
             return;
@@ -228,13 +276,15 @@ fn protected_folder_and_webdav_stop_together() {
 }
 
 #[test]
-fn read_and_readwrite_links_enforce_their_own_permissions() {
+fn read_and_readwrite_and_batch_links_work_cleanly() {
     let dir = tempfile::TempDir::with_prefix("clutch").unwrap();
     let file = dir.path().join("hello.txt");
+    let second = dir.path().join("world.txt");
     fs::write(&file, b"hello").unwrap();
+    fs::write(&second, b"world").unwrap();
     let mut host = Host::start();
 
-    // Unprotected Read folder with WebDAV works passwordlessly via capability URL.
+    // Unprotected Read folder with short root WebDAV works passwordlessly (Guest).
     let mut create = json!({
         "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":15,
         "access":"read", "protect":false, "dav":true, "confirmDrive":false
@@ -243,7 +293,7 @@ fn read_and_readwrite_links_enforce_their_own_permissions() {
     let read_url = readonly["url"].as_str().unwrap();
     let read_dav = readonly["davUrl"].as_str().unwrap();
     assert!(readonly["password"].is_null());
-    assert!(read_dav.contains("/s/") && read_dav.ends_with("/dav/"));
+    assert!(read_dav.ends_with('/') && !read_dav.contains("/s/"));
     assert_eq!(request("GET", read_url, "").0, 200);
     assert_eq!(request("PROPFIND", read_dav, "Depth: 1\r\n").0, 207);
     assert_eq!(
@@ -339,6 +389,19 @@ fn read_and_readwrite_links_enforce_their_own_permissions() {
         303
     );
     assert!(!dir.path().join("created").exists());
+
+    // Batch virtual bundle share of multiple files.
+    let batch = host.execute(json!({
+        "op":"create", "ip":"127.0.0.1", "paths":[&file, &second], "minutes":15,
+        "access":"read", "protect":false, "dav":true, "confirmDrive":false
+    }));
+    assert_eq!(batch["bundle"], true);
+    assert_eq!(batch["count"], 2);
+    let batch_url = batch["url"].as_str().unwrap();
+    assert_eq!(
+        request("GET", &format!("{batch_url}download?path=world.txt"), ""),
+        (200, b"world".to_vec())
+    );
 
     // Single files only allow Read (no ReadWrite or WebDAV).
     create["path"] = json!(file);

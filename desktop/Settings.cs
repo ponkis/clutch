@@ -1,9 +1,78 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace Clutch;
+
+/// <summary>
+/// Clean, pill-free clickable breadcrumb segment that subtly darkens on hover
+/// and never turns permanently white.
+/// </summary>
+internal sealed class BreadcrumbLink : ContentControl
+{
+    private readonly Action onClick;
+    private readonly TextBlock label;
+
+    public BreadcrumbLink(string text, Action onClick)
+    {
+        this.onClick = onClick;
+        IsTabStop = true;
+        UseSystemFocusVisuals = true;
+        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+        AutomationProperties.SetName(this, text);
+
+        label = new TextBlock
+        {
+            Text = text,
+            FontSize = 26,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        };
+        Content = label;
+        VerticalAlignment = VerticalAlignment.Center;
+
+        PointerEntered += (_, _) => SetHover(true, pressed: false);
+        PointerExited += (_, _) => SetHover(false, pressed: false);
+        PointerCanceled += (_, _) => SetHover(false, pressed: false);
+        PointerCaptureLost += (_, _) => SetHover(false, pressed: false);
+        PointerPressed += (_, _) => SetHover(true, pressed: true);
+        PointerReleased += (_, _) => SetHover(true, pressed: false);
+        Tapped += (_, _) => onClick();
+        KeyDown += (_, args) =>
+        {
+            if (args.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
+            {
+                args.Handled = true;
+                this.onClick();
+            }
+        };
+    }
+
+    private void SetHover(bool hovering, bool pressed)
+    {
+        bool isLight = ActualTheme == ElementTheme.Light;
+        if (!hovering)
+        {
+            label.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            label.Opacity = 1.0;
+        }
+        else if (isLight)
+        {
+            label.Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            label.Opacity = pressed ? 0.72 : 0.90;
+        }
+        else
+        {
+            label.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            label.Opacity = pressed ? 0.45 : 0.62;
+        }
+    }
+}
 
 public sealed partial class MainWindow
 {
@@ -23,8 +92,8 @@ public sealed partial class MainWindow
     private Task OpenSettingsRoot()
     {
         settingsRoute = SettingsRoute.Root;
-        RenderSettingsPage();
-        SetPage(SettingsView);
+        RenderSettingsPage(animate: false, back: false);
+        SetPage(SettingsView, back: false);
         return Task.CompletedTask;
     }
 
@@ -32,37 +101,38 @@ public sealed partial class MainWindow
     {
         cachedNetworks = await host.Send<Network[]>(new { op = "networks" });
         settingsRoute = SettingsRoute.Network;
-        RenderSettingsPage();
-        SetPage(SettingsView);
+        RenderSettingsPage(animate: true, back: false);
+        SetPage(SettingsView, back: false);
     }
 
-    private void NavigateSettings(SettingsRoute route, ShareCategory? category = null)
+    private void NavigateSettings(SettingsRoute route, ShareCategory? category = null, bool back = false)
     {
         settingsRoute = route;
         if (category is { } cat) settingsCategory = cat;
-        RenderSettingsPage();
+        RenderSettingsPage(animate: true, back: back);
         Scroll.ChangeView(null, 0, null, true);
+        SetHeroDivider(false);
     }
 
-    private async void SettingsBack_Click(object sender, RoutedEventArgs e)
+    private async Task HandleSettingsBack()
     {
         switch (settingsRoute)
         {
             case SettingsRoute.Root:
-                await Run(ShowHome);
+                await Run(() => ShowHome(back: true));
                 break;
             case SettingsRoute.Category:
-                NavigateSettings(SettingsRoute.Defaults);
+                NavigateSettings(SettingsRoute.Defaults, back: true);
                 break;
             default:
-                NavigateSettings(SettingsRoute.Root);
+                NavigateSettings(SettingsRoute.Root, back: true);
                 break;
         }
     }
 
-    private void RenderSettingsPage()
+    private void RenderSettingsPage(bool animate, bool back)
     {
-        RenderBreadcrumbs();
+        UpdateSettingsHero();
         SettingsCards.Children.Clear();
         switch (settingsRoute)
         {
@@ -70,7 +140,7 @@ public sealed partial class MainWindow
                 SettingsCards.Children.Add(NavCard(
                     "\uE713",
                     "General",
-                    "File Explorer right-click menu and Turbo mode behavior.",
+                    "Windows 11 File Explorer menu and Turbo mode behavior.",
                     () => NavigateSettings(SettingsRoute.General)));
                 SettingsCards.Children.Add(NavCard(
                     "\uE774",
@@ -80,19 +150,19 @@ public sealed partial class MainWindow
                 SettingsCards.Children.Add(NavCard(
                     "\uE72D",
                     "Sharing defaults",
-                    "Configure default expiration, permissions, password, and WebDAV by category.",
+                    "Configure default expiration, permissions, PIN, and WebDAV by category.",
                     () => NavigateSettings(SettingsRoute.Defaults)));
                 break;
 
             case SettingsRoute.General:
-                SettingsCards.Children.Add(ToggleCard(
+                SettingsCards.Children.Add(AsyncToggleCard(
                     "File Explorer menu",
-                    "Add “Share with Clutch” to Show more options for files, folders, and drives.",
+                    "Add “Share with Clutch” to the Windows 11 context menu for single and multi-selected files, folders, and drives.",
                     ExplorerMenu.Enabled,
-                    on =>
+                    async on =>
                     {
-                        ExplorerMenu.SetEnabled(on);
-                        Message(on ? "File Explorer menu enabled" : "File Explorer menu disabled");
+                        string status = await ExplorerMenu.SetEnabledAsync(on);
+                        Message(status);
                     }));
                 SettingsCards.Children.Add(ToggleCard(
                     "Turbo mode",
@@ -122,10 +192,9 @@ public sealed partial class MainWindow
                     "Default connection",
                     "Preferred local IPv4 adapter when creating a new share link.",
                     networkPicker));
-                SettingsCards.Children.Add(InfoCard(
-                    "\uE946",
-                    "Local HTTP transfer",
-                    "Use a trusted private network. HTTP sends links, credentials, and files without encryption. Keep Clutch running while sharing."));
+                SettingsCards.Children.Add(CautionCard(
+                    "Unencrypted local transfer (HTTP)",
+                    "Only share on Wi-Fi or Ethernet you trust. Links, PINs, and files are sent without encryption while Clutch stays open."));
                 break;
 
             case SettingsRoute.Defaults:
@@ -145,6 +214,32 @@ public sealed partial class MainWindow
                 RenderCategoryDefaults(settingsCategory);
                 break;
         }
+        if (animate) AnimateEnter(SettingsView, back);
+    }
+
+    private void UpdateSettingsHero()
+    {
+        var crumbs = new List<(string Label, Action? Click)>
+        {
+            ("Settings", settingsRoute == SettingsRoute.Root ? null : () => NavigateSettings(SettingsRoute.Root, back: true))
+        };
+        switch (settingsRoute)
+        {
+            case SettingsRoute.General:
+                crumbs.Add(("General", null));
+                break;
+            case SettingsRoute.Network:
+                crumbs.Add(("Network", null));
+                break;
+            case SettingsRoute.Defaults:
+                crumbs.Add(("Sharing defaults", null));
+                break;
+            case SettingsRoute.Category:
+                crumbs.Add(("Sharing defaults", () => NavigateSettings(SettingsRoute.Defaults, back: true)));
+                crumbs.Add((ShareCategories.Title(settingsCategory), null));
+                break;
+        }
+        SetHero(crumbs, showBack: true);
     }
 
     private void RenderCategoryDefaults(ShareCategory category)
@@ -194,8 +289,8 @@ public sealed partial class MainWindow
         }
 
         SettingsCards.Children.Add(ToggleCard(
-            "Require temporary password",
-            "Generate a one-time password in addition to the private link.",
+            "Require 6-digit PIN",
+            "Ask recipients for a temporary 6-digit code before opening the share.",
             current.Protect,
             on =>
             {
@@ -207,7 +302,7 @@ public sealed partial class MainWindow
         {
             SettingsCards.Children.Add(ToggleCard(
                 "Enable WebDAV by default",
-                "Expose a WebDAV address for mounting in Files, Finder, or compatible file managers.",
+                "Expose a short http://IP:PORT WebDAV server for compatible file managers.",
                 current.Dav,
                 on =>
                 {
@@ -230,72 +325,14 @@ public sealed partial class MainWindow
         }
     }
 
-    private void RenderBreadcrumbs()
-    {
-        SettingsBreadcrumbs.Children.Clear();
-        var crumbs = new List<(string Label, Action? Click)> { ("Settings", settingsRoute == SettingsRoute.Root ? null : () => NavigateSettings(SettingsRoute.Root)) };
-        switch (settingsRoute)
-        {
-            case SettingsRoute.General:
-                crumbs.Add(("General", null));
-                break;
-            case SettingsRoute.Network:
-                crumbs.Add(("Network", null));
-                break;
-            case SettingsRoute.Defaults:
-                crumbs.Add(("Sharing defaults", null));
-                break;
-            case SettingsRoute.Category:
-                crumbs.Add(("Sharing defaults", () => NavigateSettings(SettingsRoute.Defaults)));
-                crumbs.Add((ShareCategories.Title(settingsCategory), null));
-                break;
-        }
-
-        for (int i = 0; i < crumbs.Count; i++)
-        {
-            if (i > 0)
-            {
-                SettingsBreadcrumbs.Children.Add(new FontIcon
-                {
-                    Glyph = "\uE76C",
-                    FontSize = 13,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(2, 3, 2, 0),
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
-                });
-            }
-            var (label, click) = crumbs[i];
-            if (click != null)
-            {
-                var btn = new Button
-                {
-                    Content = label,
-                    Style = (Style)Application.Current.Resources["BreadcrumbButton"]
-                };
-                btn.Click += (_, _) => click();
-                SettingsBreadcrumbs.Children.Add(btn);
-            }
-            else
-            {
-                SettingsBreadcrumbs.Children.Add(new TextBlock
-                {
-                    Text = label,
-                    FontSize = 24,
-                    FontWeight = FontWeights.SemiBold,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-        }
-    }
-
     private static string FormatCategorySummary(ShareCategory category, CategoryDefaults value)
     {
         int idx = Array.IndexOf(Durations, value.Minutes);
         string dur = idx >= 0 ? Labels[idx] : $"{value.Minutes} min";
         if (!ShareCategories.SupportsWriteAndDav(category))
-            return value.Protect ? $"{dur} · Password" : dur;
+            return value.Protect ? $"{dur} · PIN" : dur;
         string perm = value.Access == "readwrite" ? "Read & write" : "Read";
-        string extras = (value.Protect ? " · Password" : "") + (value.Dav ? " · WebDAV" : "");
+        string extras = (value.Protect ? " · PIN" : "") + (value.Dav ? " · WebDAV" : "");
         return $"{dur} · {perm}{extras}";
     }
 
@@ -339,7 +376,10 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private Border ToggleCard(string title, string description, bool initial, Action<bool> onChanged)
+    private Border ToggleCard(string title, string description, bool initial, Action<bool> onChanged) =>
+        AsyncToggleCard(title, description, initial, on => { onChanged(on); return Task.CompletedTask; });
+
+    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task> onChanged)
     {
         var state = new TextBlock
         {
@@ -356,23 +396,29 @@ public sealed partial class MainWindow
             MinWidth = 0,
             Margin = new Thickness(0, 0, -10, 0)
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, title);
+        AutomationProperties.SetName(toggle, title);
         bool suppress = false;
-        toggle.Toggled += (_, _) =>
+        toggle.Toggled += async (_, _) =>
         {
             if (suppress) return;
-            state.Text = toggle.IsOn ? "On" : "Off";
+            bool next = toggle.IsOn;
+            state.Text = next ? "On" : "Off";
+            toggle.IsEnabled = false;
             try
             {
-                onChanged(toggle.IsOn);
+                await onChanged(next);
             }
             catch (Exception ex)
             {
                 suppress = true;
-                toggle.IsOn = !toggle.IsOn;
+                toggle.IsOn = !next;
                 state.Text = toggle.IsOn ? "On" : "Off";
                 suppress = false;
                 ShowError(ex);
+            }
+            finally
+            {
+                toggle.IsEnabled = true;
             }
         };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
@@ -402,18 +448,18 @@ public sealed partial class MainWindow
         };
     }
 
-    private static Border InfoCard(string glyph, string title, string description)
+    private static Border CautionCard(string title, string description)
     {
-        var grid = new Grid { ColumnSpacing = 14 };
+        var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var icon = new FontIcon
         {
-            Glyph = glyph,
-            FontSize = 17,
+            Glyph = "\uE7BA",
+            FontSize = 18,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 2, 0, 0),
-            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+            Foreground = (Brush)Application.Current.Resources["CautionIconBrush"]
         };
         var text = new StackPanel { Spacing = 2 };
         text.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
@@ -423,7 +469,7 @@ public sealed partial class MainWindow
         grid.Children.Add(text);
         return new Border
         {
-            Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            Style = (Style)Application.Current.Resources["CautionCardBorder"],
             Child = grid
         };
     }

@@ -1,6 +1,6 @@
-//! WebDAV implementation supporting Read and ReadWrite scopes.
-//! Discovery returns standard live properties (including ETag, MIME type,
-//! creation date, and lock capability) without parsing arbitrary client XML.
+//! WebDAV implementation supporting Read and ReadWrite scopes at `/` or `/dav/`.
+//! Discovery echoes the exact request URI path for the root collection so strict
+//! clients never misinterpret the root as a child folder.
 
 use crate::{
     Share,
@@ -26,8 +26,6 @@ const ALLOW_READ: &str = "OPTIONS, PROPFIND, GET, HEAD";
 const ALLOW_WRITE: &str =
     "OPTIONS, PROPFIND, GET, HEAD, PUT, DELETE, MKCOL, MOVE, COPY, LOCK, UNLOCK, PROPPATCH";
 const XML: [(&str, &str); 1] = [("content-type", "application/xml; charset=utf-8")];
-// Each href repeats its parent path. Bound the encoded result as well as the
-// number of entries already limited by Scope::list.
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'/')
@@ -49,9 +47,10 @@ pub async fn respond(
     headers: HeaderMap,
     relative: String,
     base: String,
+    req_path: String,
     body: Body,
 ) -> Response {
-    let can_write = share.access.can_write();
+    let can_write = share.access.can_write() && !share.scope.is_bundle();
     let allow = if can_write { ALLOW_WRITE } else { ALLOW_READ };
     let dav_level = if can_write { "1, 2" } else { "1" };
 
@@ -105,7 +104,14 @@ pub async fn respond(
             };
             let listing = share.clone();
             let result = tokio::task::spawn_blocking(move || {
-                properties(&listing.scope, &base, &relative, depth, can_write)
+                properties(
+                    &listing.scope,
+                    &base,
+                    &req_path,
+                    &relative,
+                    depth,
+                    can_write,
+                )
             })
             .await;
             if !share.active() {
@@ -287,7 +293,11 @@ fn parse_destination(headers: &HeaderMap, share: &Share, base: &str) -> Option<S
         return None;
     };
     let path = path.split('?').next().unwrap_or(&path);
-    let prefix = format!("{base}/");
+    let prefix = if base.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("{base}/")
+    };
     let tail = path.strip_prefix(&prefix)?;
     let trimmed = tail.strip_suffix('/').unwrap_or(tail);
     let decoded = percent_decode_str(trimmed).decode_utf8().ok()?;
@@ -299,7 +309,13 @@ fn parse_destination(headers: &HeaderMap, share: &Share, base: &str) -> Option<S
 
 fn encode_href(base: &str, relative: &str, is_dir: bool) -> String {
     let mut href = if relative.is_empty() {
-        format!("{base}/")
+        if base.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("{base}/")
+        }
+    } else if base.is_empty() {
+        format!("/{}", utf8_percent_encode(relative, PATH))
     } else {
         format!("{}/{}", base, utf8_percent_encode(relative, PATH))
     };
@@ -312,6 +328,7 @@ fn encode_href(base: &str, relative: &str, is_dir: bool) -> String {
 fn properties(
     scope: &Scope,
     base: &str,
+    req_path: &str,
     relative: &str,
     depth: Depth,
     can_write: bool,
@@ -319,12 +336,19 @@ fn properties(
     let entry = scope.entry(relative).map_err(|_| StatusCode::NOT_FOUND)?;
     let mut xml =
         String::from(r#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">"#);
-    let mut href = encode_href(base, relative, entry.is_dir);
+    let canonical = encode_href(base, relative, entry.is_dir);
+    // Echo the exact request URI path for the target collection so strict clients
+    // always recognize it as self rather than a child folder.
+    let self_href = if relative.is_empty() && !req_path.is_empty() {
+        req_path.to_owned()
+    } else {
+        canonical.clone()
+    };
     if !matches!(depth, Depth::OneNoRoot) {
-        append_response(&mut xml, &href, &entry, can_write);
+        append_response(&mut xml, &self_href, &entry, can_write);
     }
     if entry.is_dir && matches!(depth, Depth::One | Depth::OneNoRoot) {
-        // Reuse the encoded directory prefix for every child.
+        let mut href = canonical;
         let prefix = href.len();
         for child in scope.list(relative).map_err(|_| StatusCode::FORBIDDEN)? {
             href.truncate(prefix);
@@ -352,7 +376,6 @@ fn iso8601_utc(time: SystemTime) -> Option<String> {
     let hour = rem / 3600;
     let min = (rem % 3600) / 60;
     let sec = rem % 60;
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097) as u64;
@@ -441,26 +464,32 @@ mod tests {
         fs::write(folder.join("à+# 50%.txt"), b"sample").unwrap();
         let scope = Scope::open(root.path()).unwrap();
 
-        let shallow = properties(&scope, "/dav/test", "", Depth::Zero, false).unwrap();
+        let shallow = properties(&scope, "", "/", "", Depth::Zero, false).unwrap();
         assert_eq!(shallow.matches("<D:response>").count(), 1);
-        assert!(shallow.contains("<D:href>/dav/test/</D:href>"));
-        let top = properties(&scope, "/dav/test", "", Depth::One, false).unwrap();
+        assert!(shallow.contains("<D:href>/</D:href>"));
+        let top = properties(&scope, "", "/", "", Depth::One, false).unwrap();
         assert_eq!(top.matches("<D:response>").count(), 2);
-        assert!(top.contains("<D:href>/dav/test/Drafts%20%26%20files/</D:href>"));
+        assert!(top.contains("<D:href>/Drafts%20%26%20files/</D:href>"));
         assert!(top.contains("<D:displayname>Drafts &amp; files</D:displayname>"));
         assert!(!top.contains("50%.txt"));
-        let noroot = properties(&scope, "/dav/test", "", Depth::OneNoRoot, false).unwrap();
+        let noroot = properties(&scope, "/dav", "/dav", "", Depth::OneNoRoot, false).unwrap();
         assert_eq!(noroot.matches("<D:response>").count(), 1);
-        let nested = properties(&scope, "/dav/test", "Drafts & files", Depth::One, true).unwrap();
+        let nested = properties(
+            &scope,
+            "/dav",
+            "/dav/Drafts%20%26%20files/",
+            "Drafts & files",
+            Depth::One,
+            true,
+        )
+        .unwrap();
         assert_eq!(nested.matches("<D:collection/>").count(), 1);
         assert!(nested.contains("<D:supportedlock>"));
-        assert!(
-            nested.contains("/dav/test/Drafts%20%26%20files/%C3%A0%2B%23%2050%25.txt</D:href>")
-        );
+        assert!(nested.contains("/dav/Drafts%20%26%20files/%C3%A0%2B%23%2050%25.txt</D:href>"));
         assert!(nested.contains("<D:getcontentlength>6</D:getcontentlength>"));
         assert!(!nested.contains(root.path().to_str().unwrap()));
         assert_eq!(
-            properties(&scope, "/dav/test", "..", Depth::One, false),
+            properties(&scope, "", "/", "..", Depth::One, false),
             Err(StatusCode::NOT_FOUND)
         );
     }
@@ -474,11 +503,11 @@ mod tests {
             is_dir: false,
             modified: Some(UNIX_EPOCH - Duration::from_secs(1)),
         };
-        append_response(&mut xml, "/dav/test/x", &entry, false);
+        append_response(&mut xml, "/x", &entry, false);
         assert!(xml.contains("x&lt;/D:displayname&gt;&amp;\u{fffd}\u{fffd}"));
         assert!(!xml.contains("getlastmodified"));
         entry.modified = Some(UNIX_EPOCH);
-        append_response(&mut xml, "/dav/test/x", &entry, false);
+        append_response(&mut xml, "/x", &entry, false);
         assert!(xml.contains("Thu, 01 Jan 1970 00:00:00 GMT"));
         assert!(xml.contains("<D:creationdate>1970-01-01T00:00:00Z</D:creationdate>"));
     }
