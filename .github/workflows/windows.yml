@@ -1,0 +1,21 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Test and publish x64
+        shell: pwsh
+        run: ./scripts/Build.ps1 -Test -Zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Clutch-win-x64
+          path: out/Clutch-win-x64.zip

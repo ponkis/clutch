@@ -1,2 +1,61 @@
-# clutch
-P2P File sharing on-the-go
+# Clutch
+
+Clutch shares a file, folder or local drive directly from a Windows PC to a browser on the same trusted network. The sender runs a native WinUI 3 app and a small Rust process. The recipient opens a link or scans a QR code. Files stay on the sender's disk until requested.
+
+## Send something
+
+1. Extract the Windows x64 build into a permanent folder and open **Clutch.exe**. Keep the other files beside it.
+2. Drop an item onto the dashboard, use **File**, **Folder** or **Drive**, or paste a local path with the clipboard button.
+3. Choose the connection, expiration and permissions. Select **Create link**. For a test on the sender alone, select **This PC only**.
+4. Send the link or show the QR code. With password protection, send the generated password separately. The username is `guest`.
+5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code or credentials. **Stop** revokes that link and interrupts ongoing transfers. Exiting closes all links.
+
+### Right-click sharing
+
+In **Settings**, turn on **File Explorer menu** and save. Right-click one item and choose **Show more options → Share with Clutch** on Windows 11. This opens a compact window with the saved defaults. Enable **Turbo mode** to create and copy the link immediately from Explorer. A full drive still requires confirmation. If the saved IP address disappears, Clutch asks you to select a connection again.
+
+The optional menu registers the current executable under the current user's `Software\Classes` file, directory and drive verbs. Turn the menu off and save before moving or removing the app. Preferences live in `%LOCALAPPDATA%\Clutch\settings.json`. Active links and passwords live in memory.
+
+### Access
+
+| Option | What the recipient can do |
+| --- | --- |
+| Browse names only | Navigate folders and see filenames, sizes and modification dates |
+| Download files | Browse and download individual files, including resumable byte ranges |
+| Files and folder ZIPs | Also download a folder as a streamed ZIP without staging a copy on disk |
+| Temporary password | Require the generated credentials in addition to the browser link |
+| Read-only WebDAV | Use the separate WebDAV address and credentials in a compatible file manager |
+
+Files always use download access. WebDAV is opt-in for folders and drives with downloads enabled. It accepts Basic authentication and supports OPTIONS, PROPFIND at depth 0 or 1, GET and HEAD. Clients that require encrypted WebDAV, different authentication or locking may reject this endpoint. In particular, [Windows WebClient restricts Basic authentication over HTTP](https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector). Use the browser on Windows, macOS and iPhone when connecting from a file manager fails. Clutch creates no local accounts, SMB shares or firewall exceptions.
+
+## Network and privacy
+
+**Only use this version on a trusted private network.** It uses HTTP. Anyone able to intercept the traffic can read links, credentials and files. An unprotected URL grants access to anyone who can reach the sender and has the link. No uploads, edits or deletes are supported. Avoid sharing sensitive content, opening public firewall ports or forwarding ports on a router.
+
+Each link binds a separate ephemeral TCP port on the chosen private IPv4 interface or loopback. A private IP alone does not establish trust. Check the adapter, particularly on VPNs and public Wi-Fi. There is no relay, internet rendezvous, NAT traversal, telemetry or cloud storage. Windows Firewall, guest Wi-Fi isolation and changes to the sender's address can block access. If a phone cannot connect, check the devices are on the same trusted network, that the selected address is reachable, and that local policy permits inbound connections to `clutch-host.exe`.
+
+The folder view is live. Newly added items become visible. Hidden, system, dot-prefixed and reparse-point descendants are skipped. A selected file or folder is held open while sharing, which can prevent renaming, deletion and some editors' replacement saves. Stop the link first. A drive can expose personal data across many directories. Prefer the smallest useful selection.
+
+Limits are 24 live links, 48 simultaneous connections and three concurrent ZIPs. Each folder can contain up to 10,000 entries and browsing is limited to 64 levels and 4,096 UTF-8 bytes per relative path. A ZIP supports up to 100,000 members and 16 MiB of combined names. Very large or inaccessible trees, concurrent edits and expired links can interrupt a download. Choose a smaller folder if needed.
+
+## Build on Windows x64
+
+Install stable Rust with the MSVC toolchain, Visual Studio C++ build tools, Windows SDK 10.0.26100, and the .NET 10 SDK. From PowerShell in the repository root, run
+
+```powershell
+./scripts/Build.ps1 -Test -Zip
+./out/Clutch-win-x64/Clutch.exe
+```
+
+The smaller build uses the x64 [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) and [Windows App Runtime 1.8](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads). To bundle the runtimes, use `./scripts/Build.ps1 -Standalone -Zip`. Only the sender needs a Windows runtime. Builds are unsigned.
+
+For host development, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. The integration tests launch real host processes on loopback with disposable fixtures. To open the desktop composer from another program, pass `Clutch.exe --share "C:\Photos"`.
+
+## Code map
+
+* `desktop/` contains C# and XAML, single-instance activation, Explorer registration, preferences and the private process client. All sender controls are native. The Windows App SDK supplies some transitive WebView2 assemblies, but Clutch never creates a WebView.
+* `src/control.rs` and `src/session.rs` manage the line-delimited JSON control pipe, random capabilities, QR data, lifetimes and cancellation. There is no remote management API. Losing the parent pipe shuts down the host.
+* `src/files/` and `src/files.rs` enforce a common filesystem boundary for the browser, ZIP downloads and WebDAV. Windows handle checks reject path redirects and short-name aliases.
+* `src/http/`, `src/http.rs` and `src/dav.rs` implement HTTP/1 transfers and read-only DAV. `src/page.rs` and `src/guest/` render the recipient page without JavaScript or external assets.
+
+Clutch is available under the [MIT license](LICENSE).
