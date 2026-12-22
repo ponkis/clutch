@@ -12,6 +12,7 @@
             <RowDefinition Height="40"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Minimal icon-only titlebar with Windows 11 back button slot -->
@@ -101,21 +102,17 @@
                     </Grid>
                 </Border>
             </StackPanel>
-            <Rectangle x:Name="HeroScrollDivider" Grid.Row="1" Height="1" Opacity="0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            <Rectangle x:Name="HeroScrollDivider" Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
         </Grid>
 
-        <!-- Main scrolling viewport with bottom clearance for overlay toasts -->
+        <!-- Main scrolling viewport -->
         <ScrollViewer x:Name="Scroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" ViewChanged="Scroll_ViewChanged">
-            <Grid x:Name="Pages" Margin="24,6,24,74">
+            <Grid x:Name="Pages" Margin="24,8,24,20">
 
                 <!-- HOME PAGE -->
-                <StackPanel x:Name="Home" Spacing="16" RenderTransformOrigin="0.5,0">
-                    <StackPanel.RenderTransform><CompositeTransform/></StackPanel.RenderTransform>
-
+                <StackPanel x:Name="Home" Spacing="16">
                     <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="20,24" AllowDrop="True"
-                        RenderTransformOrigin="0.5,0.5"
                         DragEnter="DropZone_DragEnter" DragOver="DropZone_DragOver" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
-                        <Border.RenderTransform><CompositeTransform x:Name="DropZoneTransform"/></Border.RenderTransform>
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                 <GradientStop x:Name="DropZoneGrad0" Offset="0" Color="#232559ED"/>
@@ -124,26 +121,18 @@
                             </LinearGradientBrush>
                         </Border.Background>
                         <StackPanel Spacing="5" HorizontalAlignment="Center">
-                            <Canvas Height="74" Width="126" Margin="0,0,0,6">
-                                <Ellipse x:Name="IllusDot1" Canvas.Left="5" Canvas.Top="24" Width="9" Height="9" StrokeThickness="2.5" Stroke="#729EFF" RenderTransformOrigin="0.5,0.5">
-                                    <Ellipse.RenderTransform><CompositeTransform x:Name="IllusDot1Transform"/></Ellipse.RenderTransform>
-                                </Ellipse>
-                                <Path x:Name="IllusPlus" Data="M109 9 L109 20 M103.5 14.5 L114.5 14.5" Stroke="#6694FF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" RenderTransformOrigin="0.5,0.5">
-                                    <Path.RenderTransform><CompositeTransform x:Name="IllusPlusTransform"/></Path.RenderTransform>
-                                </Path>
-                                <Ellipse x:Name="IllusDot2" Canvas.Left="113" Canvas.Top="48" Height="6" Width="6" Fill="#53C6E6" RenderTransformOrigin="0.5,0.5">
-                                    <Ellipse.RenderTransform><CompositeTransform x:Name="IllusDot2Transform"/></Ellipse.RenderTransform>
-                                </Ellipse>
+                            <Canvas x:Name="IllusGroup" Height="74" Width="126" Margin="0,0,0,6">
+                                <Ellipse x:Name="IllusDot1" Canvas.Left="5" Canvas.Top="24" Width="9" Height="9" StrokeThickness="2.5" Stroke="#729EFF"/>
+                                <Path x:Name="IllusPlus" Data="M109 9 L109 20 M103.5 14.5 L114.5 14.5" Stroke="#6694FF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                <Ellipse x:Name="IllusDot2" Canvas.Left="113" Canvas.Top="48" Height="6" Width="6" Fill="#53C6E6"/>
                                 <Path x:Name="IllusFolderBack" Data="M26 23 Q26 18 32 18 H49 L56 25 H91 Q97 25 97 31 V59 H26 Z" Fill="#234ADC"/>
-                                <Canvas x:Name="IllusPapers" RenderTransformOrigin="0.5,0.5">
-                                    <Canvas.RenderTransform><CompositeTransform x:Name="IllusPapersTransform"/></Canvas.RenderTransform>
+                                <Canvas x:Name="IllusPapers">
                                     <Path x:Name="IllusBackPage" Data="M33 12 L75 3 Q80 2 81 7 L91 50 L44 60 Z" Fill="#99C1FF"/>
                                     <Path x:Name="IllusFrontPage" Data="M42 10 H77 L88 21 V57 H42 Z" Fill="#F8FBFF"/>
                                     <Path x:Name="IllusCorner" Data="M77 10 V21 H88 Z" Fill="#AAC9FF"/>
                                     <Path x:Name="IllusLines" Data="M51 20 H68 M51 26 H76" Stroke="#8CAFF2" StrokeThickness="2.5" StrokeEndLineCap="Round" StrokeStartLineCap="Round"/>
                                 </Canvas>
-                                <Path x:Name="IllusFolderFront" Data="M25 36 Q25 31 30 31 H98 Q103 31 102 36 L98 60 Q97 66 91 66 H33 Q27 66 27 60 Z" RenderTransformOrigin="0.5,1">
-                                    <Path.RenderTransform><CompositeTransform x:Name="IllusFrontTransform"/></Path.RenderTransform>
+                                <Path Data="M25 36 Q25 31 30 31 H98 Q103 31 102 36 L98 60 Q97 66 91 66 H33 Q27 66 27 60 Z">
                                     <Path.Fill>
                                         <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
                                             <GradientStop x:Name="IllusFolderFront0" Color="#56AFFD" Offset="0"/>
@@ -151,14 +140,11 @@
                                         </LinearGradientBrush>
                                     </Path.Fill>
                                 </Path>
-                                <Path x:Name="IllusArrow" Data="M64 57 V41 M57 48 L64 41 L71 48" Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
-                                    <Path.RenderTransform><CompositeTransform x:Name="IllusArrowTransform"/></Path.RenderTransform>
-                                </Path>
+                                <Path x:Name="IllusArrow" Data="M64 57 V41 M57 48 L64 41 L71 48" Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </Canvas>
                             <TextBlock x:Name="DropTitle" Text="Drop files or folders here" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                             <TextBlock x:Name="DropSubtitle" Text="Drag one or more items, or press Ctrl+V to paste files, screenshots, or text." Style="{StaticResource Hint}" TextAlignment="Center"/>
                             <StackPanel x:Name="DropButtons" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,12,0,0">
-                                <StackPanel.RenderTransform><CompositeTransform x:Name="DropButtonsTransform"/></StackPanel.RenderTransform>
                                 <Button Style="{StaticResource Action}" Click="File_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A5;" FontSize="15"/><TextBlock Text="Files"/></StackPanel>
                                 </Button>
@@ -211,17 +197,13 @@
                 </StackPanel>
 
                 <!-- SETTINGS PAGE (Hero is in HeroBar above) -->
-                <StackPanel x:Name="SettingsView" Spacing="5" Visibility="Collapsed" RenderTransformOrigin="0.5,0">
-                    <StackPanel.RenderTransform><CompositeTransform/></StackPanel.RenderTransform>
+                <StackPanel x:Name="SettingsView" Spacing="5" Visibility="Collapsed">
                     <StackPanel x:Name="SettingsCards" Spacing="5"/>
                 </StackPanel>
 
-                <!-- SHARE COMPOSER PAGE (Hero + source pin are in HeroBar above) -->
-                <StackPanel x:Name="Form" Spacing="12" Visibility="Collapsed" RenderTransformOrigin="0.5,0">
-                    <StackPanel.RenderTransform><CompositeTransform/></StackPanel.RenderTransform>
-
+                <!-- SHARE COMPOSER PAGE (Hero + pin above; Cancel & Create link in FooterBar below) -->
+                <StackPanel x:Name="Form" Spacing="12" Visibility="Collapsed">
                     <StackPanel Spacing="5">
-                        <!-- Connection card -->
                         <Border Style="{StaticResource SettingsCardBorder}">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -233,7 +215,6 @@
                             </Grid>
                         </Border>
 
-                        <!-- Expiration card -->
                         <Border Style="{StaticResource SettingsCardBorder}">
                             <StackPanel Spacing="10">
                                 <Grid ColumnSpacing="14">
@@ -252,7 +233,6 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Permissions card (Single Folders & Drives) -->
                         <Border x:Name="AccessCard" Style="{StaticResource SettingsCardBorder}">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -267,32 +247,30 @@
                             </Grid>
                         </Border>
 
-                        <!-- PIN Protection card -->
                         <Border Style="{StaticResource SettingsCardBorder}">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Require 6-digit PIN" FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Text="Ask recipients for a temporary 6-digit code before viewing." Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="Temporary password" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Text="Require generated credentials in addition to the link." Style="{StaticResource Hint}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                     <TextBlock x:Name="ProtectState" Text="Off" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
-                                    <ToggleSwitch x:Name="Protect" OnContent="" OffContent="" MinWidth="0" Margin="0,0,-10,0" Toggled="Protect_Toggled" AutomationProperties.Name="Require 6-digit PIN"/>
+                                    <ToggleSwitch x:Name="Protect" OnContent="" OffContent="" MinWidth="0" Margin="0,0,-10,0" Toggled="Protect_Toggled" AutomationProperties.Name="Temporary password"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
 
-                        <!-- WebDAV card (Folders, Bundles & Drives) -->
-                        <Border x:Name="DavCard" Style="{StaticResource SettingsCardBorder}">
+                        <Border x:Name="SmbCard" Style="{StaticResource SettingsCardBorder}">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="WebDAV access" FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Text="Expose a short http://IP:PORT address for compatible WebDAV clients." Style="{StaticResource Hint}"/>
+                                    <TextBlock Text="SMB network share" FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Text="Connect natively from iPhone/iPad Files, macOS Finder, or Android SMB apps." Style="{StaticResource Hint}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DavState" Text="Off" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
-                                    <ToggleSwitch x:Name="Dav" OnContent="" OffContent="" MinWidth="0" Margin="0,0,-10,0" Toggled="Dav_Toggled" AutomationProperties.Name="WebDAV access"/>
+                                    <TextBlock x:Name="SmbState" Text="Off" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                                    <ToggleSwitch x:Name="Smb" OnContent="" OffContent="" MinWidth="0" Margin="0,0,-10,0" Toggled="Smb_Toggled" AutomationProperties.Name="SMB network share"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -302,121 +280,230 @@
                         <TextBlock Text="I understand that this exposes the whole drive, including personal folders and newly added files." TextWrapping="Wrap"/>
                     </CheckBox>
 
-                    <!-- Polished Amber Network Caution Advisory -->
                     <Border Style="{StaticResource CautionCardBorder}">
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <FontIcon Glyph="&#xE7BA;" FontSize="18" Foreground="{ThemeResource CautionIconBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
                             <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="Unencrypted local transfer (HTTP)" FontWeight="SemiBold" FontSize="13"/>
-                                <TextBlock Text="Only share on Wi-Fi or Ethernet you trust. Files and PINs are sent without encryption while Clutch stays open." Style="{StaticResource Hint}"/>
+                                <TextBlock Text="Local network transfer" FontWeight="SemiBold" FontSize="13"/>
+                                <TextBlock Text="Only share on Wi-Fi or Ethernet you trust. Browser links use unencrypted HTTP, and shares stay active only while Clutch is open." Style="{StaticResource Hint}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
-
-                    <Grid Margin="0,4,0,0">
-                        <Button Content="Cancel" Click="Home_Click" Style="{StaticResource Choice}"/>
-                        <Button x:Name="Submit" Content="Create link" Click="Submit_Click" Style="{StaticResource Action}" HorizontalAlignment="Right"/>
-                    </Grid>
                 </StackPanel>
 
-                <!-- SHARE RESULT PAGE (Simplified Unified View; Hero + share pin are in HeroBar above) -->
-                <StackPanel x:Name="Result" Visibility="Collapsed" Spacing="14" RenderTransformOrigin="0.5,0">
-                    <StackPanel.RenderTransform><CompositeTransform/></StackPanel.RenderTransform>
+                <!-- SHARE RESULT PAGE (Hero + pin above; Stop sharing & Manage links in FooterBar below) -->
+                <StackPanel x:Name="Result" Visibility="Collapsed" Spacing="14">
+                    <!-- Browser | SMB segmented switcher (visible when SMB is enabled) -->
+                    <Border x:Name="ModeSwitcher" Visibility="Collapsed" CornerRadius="8" Padding="4"
+                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Grid ColumnSpacing="4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Button x:Name="TabBrowser" Style="{StaticResource SegmentActive}" Click="TabBrowser_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE774;" FontSize="14"/>
+                                    <TextBlock Text="Browser" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TabSmb" Grid.Column="1" Style="{StaticResource SegmentInactive}" Click="TabSmb_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8CE;" FontSize="14"/>
+                                    <TextBlock Text="SMB" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
 
-                    <!-- QR Code -->
-                    <StackPanel x:Name="QrSection" Spacing="7" HorizontalAlignment="Center">
-                        <Border x:Name="QrBox" Background="White" HorizontalAlignment="Center" CornerRadius="12" Padding="6"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <Image x:Name="Code" Width="154" Height="154" AutomationProperties.Name="Scan to open the share link"/>
+                    <!-- BROWSER TAB -->
+                    <StackPanel x:Name="BrowserPanel" Spacing="12">
+                        <StackPanel x:Name="QrSection" Spacing="7" HorizontalAlignment="Center">
+                            <Border x:Name="QrBox" Background="White" HorizontalAlignment="Center" CornerRadius="12" Padding="6"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <Image x:Name="Code" Width="154" Height="154" AutomationProperties.Name="Scan to open the share link"/>
+                            </Border>
+                            <TextBlock x:Name="Instructions" TextAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+
+                        <Border Style="{StaticResource SettingsCardBorder}" Padding="0">
+                            <StackPanel>
+                                <Grid Padding="16,13" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="SHARE LINK" Style="{StaticResource FieldLabel}"/>
+                                        <TextBlock x:Name="Link" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13"
+                                            IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Click="Copy_Click" Style="{StaticResource Action}" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <FontIcon x:Name="CopyLinkIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                            <TextBlock Text="Copy"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
+                                <StackPanel x:Name="BrowserCredentials" Visibility="Collapsed">
+                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <Grid Padding="16,12" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="USERNAME" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock x:Name="BrowserUser" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5" IsTextSelectionEnabled="True"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Click="User_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Copy username" AutomationProperties.Name="Copy username" VerticalAlignment="Center">
+                                            <FontIcon x:Name="CopyBrowserUserIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                        </Button>
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <Grid Padding="16,12" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="TEMPORARY PASSWORD" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock x:Name="BrowserPass" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5" IsTextSelectionEnabled="True"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Click="ToggleReveal_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Hide or show password" AutomationProperties.Name="Toggle password visibility" VerticalAlignment="Center">
+                                            <FontIcon x:Name="RevealBrowserIcon" Glyph="&#xED1A;" FontSize="14"/>
+                                        </Button>
+                                        <Button Grid.Column="2" Click="Password_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Copy password" AutomationProperties.Name="Copy password" VerticalAlignment="Center">
+                                            <FontIcon x:Name="CopyBrowserPassIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
                         </Border>
-                        <TextBlock x:Name="Instructions" TextAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource Hint}"/>
                     </StackPanel>
 
-                    <!-- Single Unified Connection Card: Link + WebDAV (when on) + PIN (when on) -->
-                    <Border Style="{StaticResource SettingsCardBorder}" Padding="0">
-                        <StackPanel>
-                            <!-- Browser Share Link -->
-                            <Grid Padding="16,13" ColumnSpacing="12">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3" VerticalAlignment="Center">
-                                    <TextBlock Text="BROWSER LINK" Style="{StaticResource FieldLabel}"/>
-                                    <TextBlock x:Name="Link" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13"
-                                        IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis"/>
+                    <!-- SMB TAB -->
+                    <StackPanel x:Name="SmbPanel" Spacing="12" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardBorder}" Padding="16,13">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE946;" FontSize="17" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock x:Name="SmbModeTitle" FontWeight="SemiBold" FontSize="13.5"/>
+                                    <TextBlock x:Name="SmbModeHint" Style="{StaticResource Hint}"/>
                                 </StackPanel>
-                                <Button x:Name="CopyLinkBtn" Grid.Column="1" Click="Copy_Click" Style="{StaticResource Action}" VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal" Spacing="7">
-                                        <FontIcon x:Name="CopyLinkIcon" Glyph="&#xE8C8;" FontSize="14"/>
-                                        <TextBlock Text="Copy"/>
-                                    </StackPanel>
-                                </Button>
                             </Grid>
+                        </Border>
 
-                            <!-- WebDAV Address (clean short root URL, directly visible when enabled) -->
-                            <StackPanel x:Name="ResultDavRow" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardBorder}" Padding="0">
+                            <StackPanel>
+                                <Grid Padding="16,13" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="SERVER ADDRESS" Style="{StaticResource FieldLabel}"/>
+                                        <TextBlock x:Name="SmbAddress" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5"
+                                            IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Click="Smb_Click" Style="{StaticResource Action}" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <FontIcon x:Name="CopySmbIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                            <TextBlock Text="Copy"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
                                 <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
                                 <Grid Padding="16,12" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <StackPanel Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="WEBDAV SERVER" Style="{StaticResource FieldLabel}"/>
-                                        <TextBlock x:Name="DavAddress" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5"
-                                            IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="DavInlineHint" Style="{StaticResource Hint}" FontSize="11.5"/>
+                                        <TextBlock Text="SHARED FOLDER" Style="{StaticResource FieldLabel}"/>
+                                        <TextBlock x:Name="SmbShareName" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                    <Button x:Name="CopyDavBtn" Grid.Column="1" Click="Dav_Click" Style="{StaticResource IconCopyButton}"
-                                        ToolTipService.ToolTip="Copy WebDAV address" AutomationProperties.Name="Copy WebDAV address" VerticalAlignment="Center">
-                                        <FontIcon x:Name="CopyDavIcon" Glyph="&#xE8C8;" FontSize="14"/>
-                                    </Button>
+                                    <Border Grid.Column="1" Style="{StaticResource PillBadge}" VerticalAlignment="Center">
+                                        <TextBlock Text="SMB 2 / 3" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </Border>
                                 </Grid>
-                            </StackPanel>
 
-                            <!-- 6-Digit PIN (directly visible when enabled) -->
-                            <StackPanel x:Name="ResultPinRow" Visibility="Collapsed">
-                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
-                                <Grid Padding="16,12" ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="TEMPORARY PIN" Style="{StaticResource FieldLabel}"/>
-                                        <TextBlock x:Name="PinDisplay" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="18" FontWeight="SemiBold"
-                                            CharacterSpacing="80" IsTextSelectionEnabled="True"/>
-                                        <TextBlock x:Name="PinHint" Style="{StaticResource Hint}" FontSize="11.5"/>
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Click="ToggleReveal_Click" Style="{StaticResource IconCopyButton}"
-                                        ToolTipService.ToolTip="Hide or show PIN" AutomationProperties.Name="Toggle PIN visibility" VerticalAlignment="Center">
-                                        <FontIcon x:Name="RevealPinIcon" Glyph="&#xED1A;" FontSize="14"/>
-                                    </Button>
-                                    <Button x:Name="CopyPinBtn" Grid.Column="2" Click="Password_Click" Style="{StaticResource IconCopyButton}"
-                                        ToolTipService.ToolTip="Copy PIN" AutomationProperties.Name="Copy PIN" VerticalAlignment="Center">
-                                        <FontIcon x:Name="CopyPinIcon" Glyph="&#xE8C8;" FontSize="14"/>
-                                    </Button>
-                                </Grid>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
+                                <StackPanel x:Name="SmbGuestRow" Visibility="Collapsed">
+                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <Grid Padding="16,12" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3">
+                                            <TextBlock Text="AUTHENTICATION" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock Text="Guest (no password required)" FontSize="13.5" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Style="{StaticResource PillBadge}" VerticalAlignment="Center">
+                                            <TextBlock Text="Open on LAN" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </Border>
+                                    </Grid>
+                                </StackPanel>
 
-                    <!-- Footer Actions (Red-tinted Stop sharing with red-filled square icon) -->
-                    <Grid Margin="0,4,0,0">
-                        <Button Style="{StaticResource DangerButton}" Click="Stop_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{ThemeResource DangerIconBrush}"/>
-                                <TextBlock Text="Stop sharing" FontWeight="SemiBold"/>
+                                <StackPanel x:Name="SmbCredentials" Visibility="Collapsed">
+                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <Grid Padding="16,12" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="USERNAME" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock x:Name="SmbUser" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5" IsTextSelectionEnabled="True"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Click="User_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Copy username" AutomationProperties.Name="Copy username" VerticalAlignment="Center">
+                                            <FontIcon x:Name="CopySmbUserIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                        </Button>
+                                    </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <Grid Padding="16,12" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="TEMPORARY PASSWORD" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock x:Name="SmbPass" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="13.5" IsTextSelectionEnabled="True"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Click="ToggleReveal_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Hide or show password" AutomationProperties.Name="Toggle password visibility" VerticalAlignment="Center">
+                                            <FontIcon x:Name="RevealSmbIcon" Glyph="&#xED1A;" FontSize="14"/>
+                                        </Button>
+                                        <Button Grid.Column="2" Click="Password_Click" Style="{StaticResource IconCopyButton}"
+                                            ToolTipService.ToolTip="Copy password" AutomationProperties.Name="Copy password" VerticalAlignment="Center">
+                                            <FontIcon x:Name="CopySmbPassIcon" Glyph="&#xE8C8;" FontSize="14"/>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
                             </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource Choice}" Click="Home_Click" HorizontalAlignment="Right">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8FD;" FontSize="14"/>
-                                <TextBlock Text="Manage links"/>
-                            </StackPanel>
-                        </Button>
-                    </Grid>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </ScrollViewer>
 
-        <!-- Non-interfering floating bottom toast overlay -->
-        <Grid x:Name="NoticeHost" Grid.Row="2" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="24,0,24,14" Canvas.ZIndex="20">
-            <Grid.RenderTransform><CompositeTransform x:Name="NoticeTransform"/></Grid.RenderTransform>
+        <!-- Non-interfering floating bottom toast overlay (collapsed when closed so ThemeShadow never ghosts) -->
+        <Grid x:Name="NoticeHost" Grid.Row="2" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="24,0,24,12" Canvas.ZIndex="20">
             <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" CornerRadius="8"/>
+        </Grid>
+
+        <!-- Reserved sticky bottom footer bar for primary page actions -->
+        <Grid x:Name="FooterBar" Grid.Row="3" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="1"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            <Grid Grid.Row="1" Padding="24,14,24,14">
+                <!-- Share Composer footer actions -->
+                <Grid x:Name="FooterCompose" Visibility="Collapsed">
+                    <Button Content="Cancel" Click="Home_Click" Style="{StaticResource Choice}"/>
+                    <Button x:Name="Submit" Content="Create link" Click="Submit_Click" Style="{StaticResource Action}" HorizontalAlignment="Right"/>
+                </Grid>
+
+                <!-- Share Result footer actions -->
+                <Grid x:Name="FooterResult" Visibility="Collapsed">
+                    <Button Style="{StaticResource DangerButton}" Click="Stop_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{ThemeResource DangerIconBrush}"/>
+                            <TextBlock Text="Stop sharing" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Choice}" Click="Home_Click" HorizontalAlignment="Right">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8FD;" FontSize="14"/>
+                            <TextBlock Text="Manage links"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

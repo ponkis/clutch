@@ -11,7 +11,7 @@ internal sealed record Network(string Ip, string Name)
 
 internal sealed record Share(string Id, string Name, string Path, string Url, bool Directory,
     bool Drive, bool Bundle, int Count, string Access, long Expires, ulong Downloads, bool Protect,
-    string? Username, string? Password, string? DavUrl)
+    string? Username, string? Password, string? SmbUrl, string? SmbShare)
 {
     public DateTimeOffset End => DateTimeOffset.FromUnixTimeSeconds(Expires).ToLocalTime();
 }

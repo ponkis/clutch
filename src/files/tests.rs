@@ -226,13 +226,12 @@ fn confined_writes_enforce_scope_boundaries() -> io::Result<()> {
 
     scope.create_dir("sub")?;
     assert!(scope.create_dir("sub").is_err());
-    assert!(!scope.rename("hello (1).txt", "sub/moved.txt", false)?);
-    assert!(scope.rename("hello.txt", "sub/moved.txt", false).is_err());
-    assert!(scope.rename("hello.txt", "sub/moved.txt", true)?);
-    assert_eq!(fs::read(shared.join("sub/moved.txt"))?, b"second");
 
-    assert!(!scope.copy_item("sub/moved.txt", "cloned.txt", false)?);
-    assert_eq!(fs::read(shared.join("cloned.txt"))?, b"second");
+    let (sub_name, mut sub_file) = scope.create_unique_file("sub", "item.txt")?;
+    assert_eq!(sub_name, "item.txt");
+    sub_file.write_all(b"nested")?;
+    drop(sub_file);
+    assert_eq!(fs::read(shared.join("sub/item.txt"))?, b"nested");
 
     scope.remove("sub")?;
     assert!(!shared.join("sub").exists());
@@ -243,7 +242,7 @@ fn confined_writes_enforce_scope_boundaries() -> io::Result<()> {
         assert!(scope.remove(bad).is_err(), "remove({bad:?})");
     }
 
-    let single = Scope::open(&shared.join("cloned.txt"))?;
+    let single = Scope::open(&shared.join("hello.txt"))?;
     assert!(single.write_file("other.txt").is_err());
     assert!(single.remove("").is_err());
     Ok(())

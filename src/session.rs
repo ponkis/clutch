@@ -27,19 +27,6 @@ pub fn secret<const N: usize>() -> Result<String, &'static str> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// Generates a uniformly random 6-digit numeric PIN for easy phone entry.
-pub fn pin() -> Result<String, &'static str> {
-    const LIMIT: u32 = (u32::MAX / 1_000_000) * 1_000_000;
-    let mut bytes = [0u8; 4];
-    loop {
-        getrandom::fill(&mut bytes).map_err(|_| "Could not generate a temporary PIN.")?;
-        let value = u32::from_le_bytes(bytes);
-        if value < LIMIT {
-            return Ok(format!("{:06}", value % 1_000_000));
-        }
-    }
-}
-
 pub struct Share {
     pub id: String,
     pub scope: Scope,
@@ -47,11 +34,9 @@ pub struct Share {
     pub access: Access,
     pub protect: bool,
     pub password: Option<String>,
-    pub cookie_token: Option<String>,
-    pub dav: bool,
+    pub smb: Option<(SocketAddr, String)>,
     pub cancel: CancellationToken,
     pub downloads: AtomicU64,
-    pub failed_pins: AtomicU64,
     until: Instant,
     expires: SystemTime,
 }
@@ -62,7 +47,8 @@ impl Share {
         addr: SocketAddr,
         access: Access,
         protect: bool,
-        dav: bool,
+        password: Option<String>,
+        smb: Option<(SocketAddr, String)>,
         ttl: Duration,
     ) -> Result<Self, &'static str> {
         Ok(Self {
@@ -71,12 +57,10 @@ impl Share {
             addr,
             access,
             protect,
-            dav,
-            password: protect.then(pin).transpose()?,
-            cookie_token: protect.then(secret::<24>).transpose()?,
+            password,
+            smb,
             cancel: CancellationToken::new(),
             downloads: AtomicU64::new(0),
-            failed_pins: AtomicU64::new(0),
             until: Instant::now() + ttl,
             expires: SystemTime::now() + ttl,
         })
@@ -104,9 +88,12 @@ impl Share {
         format!("http://{}{}/", self.addr, self.base())
     }
 
-    /// Clean, short WebDAV root URL directly on the share's dedicated port.
-    pub fn dav_url(&self) -> String {
-        format!("http://{}/", self.addr)
+    pub fn smb_url(&self) -> Option<String> {
+        self.smb.as_ref().map(|(addr, _)| format!("smb://{addr}"))
+    }
+
+    pub fn smb_share(&self) -> Option<&str> {
+        self.smb.as_ref().map(|(_, share)| share.as_str())
     }
 
     pub fn info(&self) -> serde_json::Value {
@@ -125,7 +112,8 @@ impl Share {
             "protect": self.protect,
             "username": self.password.as_ref().map(|_| "clutch"),
             "password": self.password,
-            "davUrl": self.dav.then(|| self.dav_url()),
+            "smbUrl": self.smb_url(),
+            "smbShare": self.smb_share(),
         })
     }
 }
@@ -142,20 +130,13 @@ mod tests {
             "127.0.0.1:8888".parse().unwrap(),
             Access::Read,
             true,
-            true,
+            Some("secretpass".into()),
+            Some(("127.0.0.1:44555".parse().unwrap(), "Photos".into())),
             Duration::from_secs(90),
         )
         .unwrap();
-        assert_eq!(share.password.as_deref().unwrap().len(), 6);
-        assert!(
-            share
-                .password
-                .as_deref()
-                .unwrap()
-                .chars()
-                .all(|c| c.is_ascii_digit())
-        );
-        assert_eq!(share.dav_url(), "http://127.0.0.1:8888/");
+        assert_eq!(share.smb_url().as_deref(), Some("smb://127.0.0.1:44555"));
+        assert_eq!(share.smb_share(), Some("Photos"));
         assert!(share.active());
         share.until = Instant::now();
         assert!(!share.active());

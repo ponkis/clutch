@@ -29,6 +29,12 @@ const ECS_ENABLED: u32 = 0;
 const ECS_HIDDEN: u32 = 2;
 const ECF_DEFAULT: u32 = 0;
 const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
+const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+const PROC_THREAD_ATTRIBUTE_PARENT_PROCESS: usize = 0x0002_0000;
+const PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY: usize = 0x0002_0012;
+const PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE: u32 = 0x01;
+const PROCESS_CREATE_PROCESS: u32 = 0x0080;
+const ASFW_ANY: u32 = 0xFFFF_FFFF;
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,6 +103,12 @@ struct STARTUPINFOW {
 }
 
 #[repr(C)]
+struct STARTUPINFOEXW {
+    startup_info: STARTUPINFOW,
+    attribute_list: *mut c_void,
+}
+
+#[repr(C)]
 struct PROCESS_INFORMATION {
     hProcess: *mut c_void,
     hThread: *mut c_void,
@@ -110,12 +122,36 @@ unsafe extern "system" {
     fn CoTaskMemFree(pv: *mut c_void);
 }
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn AllowSetForegroundWindow(dwProcessId: u32) -> i32;
+    fn GetShellWindow() -> *mut c_void;
+    fn GetWindowThreadProcessId(hWnd: *mut c_void, lpdwProcessId: *mut u32) -> u32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleFileNameW(hModule: *mut c_void, lpFilename: *mut u16, nSize: u32) -> u32;
     fn GetCurrentProcessId() -> u32;
     fn GetTickCount64() -> u64;
+    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut c_void;
     fn CloseHandle(hObject: *mut c_void) -> i32;
+    fn InitializeProcThreadAttributeList(
+        lpAttributeList: *mut c_void,
+        dwAttributeCount: u32,
+        dwFlags: u32,
+        lpSize: *mut usize,
+    ) -> i32;
+    fn UpdateProcThreadAttribute(
+        lpAttributeList: *mut c_void,
+        dwFlags: u32,
+        Attribute: usize,
+        lpValue: *const c_void,
+        cbSize: usize,
+        lpPreviousValue: *mut c_void,
+        lpReturnSize: *mut usize,
+    ) -> i32;
+    fn DeleteProcThreadAttributeList(lpAttributeList: *mut c_void);
     fn CreateProcessW(
         lpApplicationName: *const u16,
         lpCommandLine: *mut u16,
@@ -413,6 +449,162 @@ unsafe extern "system" fn cmd_get_state(
     S_OK
 }
 
+/// Launches `Clutch.exe` outside of the COM surrogate's sparse package identity so the
+/// unpackaged WinUI 3 bootstrapper initializes normally and shares the user's activation pipe.
+unsafe fn spawn_with_attr(
+    wide_exe: &[u16],
+    cmdline: &str,
+    wide_dir: Option<&[u16]>,
+    attr: Option<(usize, *const c_void, usize)>,
+) -> bool {
+    let mut wide_cmd: Vec<u16> = cmdline.encode_utf16().chain(Some(0)).collect();
+    let mut attr_buf: Vec<u64> = Vec::new();
+    let mut has_attrs = false;
+
+    if let Some((attr_id, value_ptr, value_size)) = attr {
+        let mut attr_size = 0usize;
+        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut attr_size) };
+        if attr_size > 0 {
+            attr_buf = vec![0u64; attr_size.div_ceil(8)];
+            let attr_list = attr_buf.as_mut_ptr() as *mut c_void;
+            if unsafe { InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_size) } != 0 {
+                if unsafe {
+                    UpdateProcThreadAttribute(
+                        attr_list,
+                        0,
+                        attr_id,
+                        value_ptr,
+                        value_size,
+                        null_mut(),
+                        null_mut(),
+                    )
+                } != 0
+                {
+                    has_attrs = true;
+                } else {
+                    unsafe { DeleteProcThreadAttributeList(attr_list) };
+                }
+            }
+        }
+        if !has_attrs {
+            return false;
+        }
+    }
+
+    let mut si_ex: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+    si_ex.startup_info.cb = if has_attrs {
+        std::mem::size_of::<STARTUPINFOEXW>() as u32
+    } else {
+        std::mem::size_of::<STARTUPINFOW>() as u32
+    };
+    if has_attrs {
+        si_ex.attribute_list = attr_buf.as_mut_ptr() as *mut c_void;
+    }
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let flags = if has_attrs {
+        EXTENDED_STARTUPINFO_PRESENT
+    } else {
+        0
+    };
+    let ok = unsafe {
+        CreateProcessW(
+            wide_exe.as_ptr(),
+            wide_cmd.as_mut_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+            flags,
+            null_mut(),
+            wide_dir.map_or(ptr::null(), |d| d.as_ptr()),
+            &raw const si_ex.startup_info,
+            &mut pi,
+        )
+    };
+    if has_attrs {
+        unsafe { DeleteProcThreadAttributeList(attr_buf.as_mut_ptr() as *mut c_void) };
+    }
+    if ok != 0 {
+        unsafe { AllowSetForegroundWindow(pi.dwProcessId) };
+        if !pi.hThread.is_null() {
+            unsafe { CloseHandle(pi.hThread) };
+        }
+        if !pi.hProcess.is_null() {
+            unsafe { CloseHandle(pi.hProcess) };
+        }
+        true
+    } else {
+        false
+    }
+}
+
+unsafe fn launch_unpackaged(exe: &std::path::Path, cmdline: &str) -> bool {
+    let wide_exe: Vec<u16> = exe
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let wide_dir: Option<Vec<u16>> = exe.parent().map(|d| {
+        d.as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(Some(0))
+            .collect()
+    });
+    let dir_slice = wide_dir.as_deref();
+
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+
+    // Primary: reparent the spawned Clutch.exe to Explorer (which has no package identity),
+    // cleanly escaping dllhost.exe's Clutch.ContextMenu sparse package identity.
+    let shell_hwnd = unsafe { GetShellWindow() };
+    if !shell_hwnd.is_null() {
+        let mut explorer_pid = 0u32;
+        unsafe { GetWindowThreadProcessId(shell_hwnd, &mut explorer_pid) };
+        if explorer_pid != 0 {
+            let parent_handle = unsafe { OpenProcess(PROCESS_CREATE_PROCESS, 0, explorer_pid) };
+            if !parent_handle.is_null() {
+                let launched = unsafe {
+                    spawn_with_attr(
+                        &wide_exe,
+                        cmdline,
+                        dir_slice,
+                        Some((
+                            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+                            (&raw const parent_handle) as *const c_void,
+                            std::mem::size_of::<*mut c_void>(),
+                        )),
+                    )
+                };
+                unsafe { CloseHandle(parent_handle) };
+                if launched {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Fallback 1: enable desktop app breakaway for the process tree (without OVERRIDE).
+    let policy: u32 = PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE;
+    if unsafe {
+        spawn_with_attr(
+            &wide_exe,
+            cmdline,
+            dir_slice,
+            Some((
+                PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
+                (&raw const policy) as *const c_void,
+                std::mem::size_of::<u32>(),
+            )),
+        )
+    } {
+        return true;
+    }
+
+    // Fallback 2: plain CreateProcessW.
+    unsafe { spawn_with_attr(&wide_exe, cmdline, dir_slice, None) }
+}
+
 unsafe extern "system" fn cmd_invoke(
     _this: *mut ClutchCommand,
     items: *mut IShellItemArray,
@@ -441,37 +633,7 @@ unsafe extern "system" fn cmd_invoke(
         format!("\"{}\" --paths \"{}\"", exe.display(), list_path.display())
     };
 
-    let mut wide_cmd: Vec<u16> = cmdline.encode_utf16().chain(Some(0)).collect();
-    let wide_exe: Vec<u16> = exe
-        .as_os_str()
-        .to_string_lossy()
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
-    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
-    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    let ok = unsafe {
-        CreateProcessW(
-            wide_exe.as_ptr(),
-            wide_cmd.as_mut_ptr(),
-            null_mut(),
-            null_mut(),
-            0,
-            0,
-            null_mut(),
-            null_mut(),
-            &si,
-            &mut pi,
-        )
-    };
-    if ok != 0 {
-        if !pi.hThread.is_null() {
-            unsafe { CloseHandle(pi.hThread) };
-        }
-        if !pi.hProcess.is_null() {
-            unsafe { CloseHandle(pi.hProcess) };
-        }
+    if unsafe { launch_unpackaged(&exe, &cmdline) } {
         S_OK
     } else {
         E_FAIL

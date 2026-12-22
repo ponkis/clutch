@@ -1,5 +1,5 @@
 //! One user-selected root or a virtual bundle of selected items.
-//! HTTP, DAV and archives all go through this boundary.
+//! HTTP and archive transfers all go through this boundary.
 
 use std::{
     collections::HashSet,
@@ -568,82 +568,6 @@ impl Scope {
             fs::remove_file(&target)
         }
     }
-
-    /// Moves a confined file or directory within this share. Returns `existed` for destination.
-    pub fn rename(&self, from: &str, to: &str, overwrite: bool) -> io::Result<bool> {
-        if from == to {
-            let _ = self.locate(from)?;
-            return Ok(true);
-        }
-        if to.starts_with(from) && to.as_bytes().get(from.len()) == Some(&b'/') {
-            return Err(denied());
-        }
-        let (src_parent, src_name) = self.locate_parent(from)?;
-        let src_path = src_parent.path.join(src_name);
-        let src_meta = fs::symlink_metadata(&src_path)?;
-        if !visible(&src_meta) {
-            return Err(denied());
-        }
-        let (dst_parent, dst_name) = self.locate_parent(to)?;
-        let dst_path = dst_parent.path.join(dst_name);
-        let existed = match fs::symlink_metadata(&dst_path) {
-            Ok(meta) => {
-                if !overwrite {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "Destination already exists",
-                    ));
-                }
-                if !visible(&meta) {
-                    return Err(denied());
-                }
-                if meta.is_dir() {
-                    remove_dir_confined(&dst_path, 0)?;
-                } else {
-                    fs::remove_file(&dst_path)?;
-                }
-                true
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
-            Err(err) => return Err(err),
-        };
-        fs::rename(&src_path, &dst_path)?;
-        Ok(existed)
-    }
-
-    /// Copies a confined file or directory within this share. Returns `existed` for destination.
-    pub fn copy_item(&self, from: &str, to: &str, overwrite: bool) -> io::Result<bool> {
-        if from == to || (to.starts_with(from) && to.as_bytes().get(from.len()) == Some(&b'/')) {
-            return Err(denied());
-        }
-        let src = self.locate(from)?;
-        let (dst_parent, dst_name) = self.locate_parent(to)?;
-        let dst_path = dst_parent.path.join(dst_name);
-        let existed = match fs::symlink_metadata(&dst_path) {
-            Ok(meta) => {
-                if !overwrite {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "Destination already exists",
-                    ));
-                }
-                if !visible(&meta) {
-                    return Err(denied());
-                }
-                if meta.is_dir() {
-                    remove_dir_confined(&dst_path, 0)?;
-                } else {
-                    fs::remove_file(&dst_path)?;
-                }
-                true
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
-            Err(err) => return Err(err),
-        };
-        let mut count = 0usize;
-        copy_confined(&src.path, &dst_path, 0, &mut count)?;
-        Ok(existed)
-    }
 }
 
 fn remove_dir_confined(dir: &Path, depth: usize) -> io::Result<()> {
@@ -664,35 +588,4 @@ fn remove_dir_confined(dir: &Path, depth: usize) -> io::Result<()> {
         }
     }
     fs::remove_dir(dir)
-}
-
-fn copy_confined(src: &Path, dst: &Path, depth: usize, count: &mut usize) -> io::Result<()> {
-    if depth > MAX_DEPTH || *count >= MAX_CHILDREN {
-        return Err(denied());
-    }
-    let meta = fs::symlink_metadata(src)?;
-    if !visible(&meta) {
-        return Err(denied());
-    }
-    *count += 1;
-    if meta.is_dir() {
-        fs::create_dir(dst)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name.starts_with('.') || !valid_name(&name) {
-                continue;
-            }
-            let child_src = entry.path();
-            let child_meta = fs::symlink_metadata(&child_src)?;
-            if visible(&child_meta) {
-                copy_confined(&child_src, &dst.join(name), depth + 1, count)?;
-            }
-        }
-    } else {
-        fs::copy(src, dst)?;
-    }
-    Ok(())
 }

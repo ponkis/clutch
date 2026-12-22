@@ -1,8 +1,8 @@
+using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -16,7 +16,8 @@ public sealed partial class MainWindow
     private static readonly string[] PermissionLabels = ["Read", "Read & write"];
     private string[] sources = [];
     private bool directory, drive, bundle;
-    private bool pinVisible = true;
+    private bool passwordVisible = true;
+    private bool showingSmb;
 
     private async Task Configure(string[] rawPaths, bool fromExplorer = false)
     {
@@ -75,9 +76,9 @@ public sealed partial class MainWindow
         Protect.IsOn = defaults.Protect;
         ProtectState.Text = Protect.IsOn ? "On" : "Off";
 
-        DavCard.Visibility = When(directory);
-        Dav.IsOn = directory && defaults.Dav;
-        DavState.Text = Dav.IsOn ? "On" : "Off";
+        SmbCard.Visibility = When(allowWrite);
+        Smb.IsOn = allowWrite && defaults.Smb;
+        SmbState.Text = Smb.IsOn ? "On" : "Off";
 
         Networks.ItemsSource = null;
         SetHero([(heroTitle, null)], showBack: true, pinCompose: true);
@@ -110,9 +111,9 @@ public sealed partial class MainWindow
         if (ProtectState != null) ProtectState.Text = Protect.IsOn ? "On" : "Off";
     }
 
-    private void Dav_Toggled(object sender, RoutedEventArgs e)
+    private void Smb_Toggled(object sender, RoutedEventArgs e)
     {
-        if (DavState != null) DavState.Text = Dav.IsOn ? "On" : "Off";
+        if (SmbState != null) SmbState.Text = Smb.IsOn ? "On" : "Off";
     }
 
     private void Lifetime_Changed(object sender, SelectionChangedEventArgs e)
@@ -151,7 +152,7 @@ public sealed partial class MainWindow
             minutes = GetMinutes(),
             access,
             protect = Protect.IsOn,
-            dav = directory && Dav.IsOn,
+            smb = directory && !bundle && Smb.IsOn,
             confirmDrive = drive && ConfirmDrive.IsChecked == true
         });
         if (pendingTempFiles != null)
@@ -167,7 +168,8 @@ public sealed partial class MainWindow
     private async Task ShowLink(Share share, bool autoCopy)
     {
         selected = share;
-        pinVisible = true;
+        passwordVisible = true;
+        showingSmb = false;
 
         ResultName.Text = share.Name;
         var category = share.Bundle
@@ -179,7 +181,7 @@ public sealed partial class MainWindow
         ResultAccessText.Text = canWrite ? "Read & write" : "Read";
         ResultAccessIcon.Glyph = canWrite ? "\uE70F" : "\uE890";
 
-        ResultProtectText.Text = share.Protect ? "PIN" : "Open";
+        ResultProtectText.Text = share.Protect ? "Password" : "Link only";
         ResultProtectIcon.Glyph = share.Protect ? "\uE72E" : "\uE785";
         ResultExpiry.Text = $"Until {share.End:MMM d}, {share.End:t}";
 
@@ -190,28 +192,33 @@ public sealed partial class MainWindow
             ? "This link works on this PC only."
             : "Scan to open in a browser on the same network.";
 
-        bool hasDav = share.DavUrl != null;
-        ResultDavRow.Visibility = When(hasDav);
-        if (hasDav)
+        BrowserCredentials.Visibility = When(share.Protect && share.Password != null);
+        BrowserUser.Text = share.Username ?? "clutch";
+
+        bool hasSmb = share.SmbUrl != null;
+        ModeSwitcher.Visibility = When(hasSmb);
+        if (hasSmb)
         {
-            DavAddress.Text = share.DavUrl!;
-            DavInlineHint.Text = share.Protect
-                ? "Registered User: enter any username (e.g. clutch) and the PIN below."
-                : "Guest access (no password needed).";
+            SmbAddress.Text = share.SmbUrl!;
+            SmbShareName.Text = share.SmbShare ?? share.Name;
+            SmbUser.Text = share.Username ?? "clutch";
+            SmbCredentials.Visibility = When(share.Protect && share.Password != null);
+            SmbGuestRow.Visibility = When(!share.Protect);
+            if (share.Protect)
+            {
+                SmbModeTitle.Text = "Connect as Registered User";
+                SmbModeHint.Text = "In iPhone/iPad Files or macOS Finder, choose Connect to Server, paste the address below, and sign in with the username and password.";
+            }
+            else
+            {
+                SmbModeTitle.Text = "Connect as Guest";
+                SmbModeHint.Text = "In iPhone/iPad Files or macOS Finder, choose Connect to Server, paste the address below, and tap Guest (no password needed).";
+            }
         }
 
-        bool hasPin = share.Protect && share.Password != null;
-        ResultPinRow.Visibility = When(hasPin);
-        if (hasPin)
-        {
-            PinHint.Text = hasDav
-                ? "Enter this code on the webpage, or as the WebDAV password with any username."
-                : "Recipients enter this 6-digit code on the webpage.";
-        }
-
-        UpdatePinDisplay();
-        string status = "Live";
-        SetHero([("Active share", null)], showBack: true, statusText: status, pinResult: true);
+        UpdatePasswordDisplay();
+        UpdateResultTabs(animate: false);
+        SetHero([("Active share", null)], showBack: true, statusText: "Live", pinResult: true);
         SetPage(Result, back: false);
 
         if (autoCopy && Copy(share.Url, "Link copied", CopyLinkIcon))
@@ -220,18 +227,48 @@ public sealed partial class MainWindow
             Code.Source = RenderQr(await host.Send<Qr>(new { op = "qr", share.Id }));
     }
 
-    private void UpdatePinDisplay()
+    private void UpdatePasswordDisplay()
     {
         string raw = selected?.Password ?? "";
-        string formatted = raw.Length == 6 ? $"{raw[..3]} {raw[3..]}" : raw;
-        PinDisplay.Text = pinVisible ? formatted : "••• •••";
-        RevealPinIcon.Glyph = pinVisible ? "\uED1A" : "\uE7B3";
+        string shown = passwordVisible ? raw : new string('•', Math.Max(8, raw.Length));
+        BrowserPass.Text = shown;
+        SmbPass.Text = shown;
+        string glyph = passwordVisible ? "\uED1A" : "\uE7B3";
+        RevealBrowserIcon.Glyph = glyph;
+        RevealSmbIcon.Glyph = glyph;
+    }
+
+    private void UpdateResultTabs(bool animate)
+    {
+        bool showSmb = showingSmb && selected?.SmbUrl != null;
+        BrowserPanel.Visibility = When(!showSmb);
+        SmbPanel.Visibility = When(showSmb);
+        var activeStyle = (Style)Application.Current.Resources["SegmentActive"];
+        var inactiveStyle = (Style)Application.Current.Resources["SegmentInactive"];
+        TabBrowser.Style = showSmb ? inactiveStyle : activeStyle;
+        TabSmb.Style = showSmb ? activeStyle : inactiveStyle;
+        if (animate)
+            AnimateTabSlide(showSmb ? SmbPanel : BrowserPanel, fromRight: showSmb);
+    }
+
+    private void TabBrowser_Click(object sender, RoutedEventArgs e)
+    {
+        if (!showingSmb) return;
+        showingSmb = false;
+        UpdateResultTabs(animate: true);
+    }
+
+    private void TabSmb_Click(object sender, RoutedEventArgs e)
+    {
+        if (showingSmb) return;
+        showingSmb = true;
+        UpdateResultTabs(animate: true);
     }
 
     private void ToggleReveal_Click(object sender, RoutedEventArgs e)
     {
-        pinVisible = !pinVisible;
-        UpdatePinDisplay();
+        passwordVisible = !passwordVisible;
+        UpdatePasswordDisplay();
     }
 
     private static WriteableBitmap RenderQr(Qr qr)
@@ -286,25 +323,23 @@ public sealed partial class MainWindow
     private static async Task FlashCheckmarkAsync(FontIcon icon)
     {
         icon.Glyph = "\uE73E";
-        var ct = new CompositeTransform();
-        icon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        icon.RenderTransform = ct;
-        var sb = new Storyboard();
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
-        var popX = new DoubleAnimation { From = 0.75, To = 1.0, Duration = TimeSpan.FromMilliseconds(180), EasingFunction = ease };
-        var popY = new DoubleAnimation { From = 0.75, To = 1.0, Duration = TimeSpan.FromMilliseconds(180), EasingFunction = ease };
-        Storyboard.SetTarget(popX, ct);
-        Storyboard.SetTargetProperty(popX, "ScaleX");
-        Storyboard.SetTarget(popY, ct);
-        Storyboard.SetTargetProperty(popY, "ScaleY");
-        sb.Children.Add(popX);
-        sb.Children.Add(popY);
-        sb.Begin();
+        var visual = ElementCompositionPreview.GetElementVisual(icon);
+        var comp = visual.Compositor;
+        visual.CenterPoint = new Vector3((float)icon.ActualWidth / 2f, (float)icon.ActualHeight / 2f, 0f);
+        var spring = comp.CreateSpringVector3Animation();
+        spring.InitialValue = new Vector3(0.78f, 0.78f, 1f);
+        spring.FinalValue = Vector3.One;
+        spring.DampingRatio = 0.65f;
+        spring.Period = TimeSpan.FromMilliseconds(40);
+        visual.StartAnimation("Scale", spring);
         await Task.Delay(1200);
         icon.Glyph = "\uE8C8";
     }
 
     private void Copy_Click(object sender, RoutedEventArgs e) => Copy(selected!.Url, "Link copied", CopyLinkIcon);
-    private void Password_Click(object sender, RoutedEventArgs e) => Copy(selected!.Password!, "PIN copied", CopyPinIcon);
-    private void Dav_Click(object sender, RoutedEventArgs e) => Copy(selected!.DavUrl!, "WebDAV address copied", CopyDavIcon);
+    private void User_Click(object sender, RoutedEventArgs e) =>
+        Copy(selected!.Username ?? "clutch", "Username copied", showingSmb ? CopySmbUserIcon : CopyBrowserUserIcon);
+    private void Password_Click(object sender, RoutedEventArgs e) =>
+        Copy(selected!.Password!, "Password copied", showingSmb ? CopySmbPassIcon : CopyBrowserPassIcon);
+    private void Smb_Click(object sender, RoutedEventArgs e) => Copy(selected!.SmbUrl!, "SMB address copied", CopySmbIcon);
 }

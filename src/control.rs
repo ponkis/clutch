@@ -1,4 +1,10 @@
-use crate::{Share, files::Scope, http, session::Access};
+use crate::{
+    Share,
+    files::Scope,
+    http,
+    session::{Access, secret},
+    smb::BoundSmb,
+};
 use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,7 +29,8 @@ enum Command {
         minutes: u32,
         access: Access,
         protect: bool,
-        dav: bool,
+        #[serde(default)]
+        smb: bool,
         #[serde(rename = "confirmDrive", default)]
         confirm_drive: bool,
     },
@@ -125,7 +132,7 @@ impl Host {
                 minutes,
                 access,
                 protect,
-                dav,
+                smb,
                 confirm_drive,
             } => {
                 if self.shares.len() >= 24 {
@@ -151,9 +158,18 @@ impl Host {
                 if (!scope.is_dir() || scope.is_bundle()) && access != Access::Read {
                     return Err("Only single folders and drives support Read & write access.");
                 }
-                if !scope.is_dir() && dav {
-                    return Err("A single file only supports browser access.");
+                if (!scope.is_dir() || scope.is_bundle()) && smb {
+                    return Err("SMB sharing is available for single folders and drives.");
                 }
+                let password = protect.then(secret::<12>).transpose()?;
+                let bound_smb = if smb {
+                    Some(
+                        BoundSmb::bind(scope.path(), scope.name(), ip, access, password.as_deref())
+                            .await?,
+                    )
+                } else {
+                    None
+                };
                 let listener = TcpListener::bind((ip, 0)).await.map_err(
                     |_| "Can't listen on that network. Check your connection and try again.",
                 )?;
@@ -161,7 +177,13 @@ impl Host {
                     .local_addr()
                     .map_err(|_| "Can't determine the local address.")?;
                 let ttl = Duration::from_secs(u64::from(minutes) * 60);
-                let share = Arc::new(Share::new(scope, addr, access, protect, dav, ttl)?);
+                let smb_info = bound_smb.as_ref().map(|b| (b.addr, b.share_name.clone()));
+                let share = Arc::new(Share::new(
+                    scope, addr, access, protect, password, smb_info, ttl,
+                )?);
+                if let Some(smb_server) = bound_smb {
+                    smb_server.spawn(share.cancel.clone());
+                }
                 tokio::spawn(http::serve(listener, share.clone()));
                 let info = share.info();
                 self.shares.push(Arc::downgrade(&share));

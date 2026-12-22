@@ -7,25 +7,25 @@ Clutch shares a file, folder or local drive directly from a Windows PC to a brow
 1. Extract the Windows x64 build into a permanent folder and open **Clutch.exe**. Keep the other files beside it.
 2. Drop one or more files or folders onto the dashboard, press **Ctrl+V** to paste files, screenshots, or text, use **Files**, **Folder** or **Drive**, or paste a local path with the clipboard button.
 3. Choose the connection, expiration and permissions. Select **Create link**. For a test on the sender alone, select **This PC only**.
-4. Send the link or show the QR code. With PIN protection enabled, share the 6-digit PIN separately (for WebDAV, enter any username with that PIN).
-5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code, link, PIN, or WebDAV address. **Stop sharing** revokes that link and interrupts ongoing transfers. Exiting closes all links.
+4. Send the link or show the QR code. With password protection enabled, share the temporary password separately (any username works; `clutch` is displayed by default).
+5. Keep the PC awake and Clutch running. Minimize it to continue sharing. Select an active item to retrieve its QR code, link, password, or SMB address. **Stop sharing** revokes that link and interrupts ongoing transfers. Exiting closes all links.
 
 ### Right-click sharing
 
-In **Settings › General**, turn on **File Explorer menu**. Clutch registers a native Windows 11 top-level `IExplorerCommand` sparse package (when Windows Developer Mode is enabled) as well as the classic context menu verb, supporting single and multi-selected items. Right-clicking opens the share composer pre-filled with the saved defaults for that item category (**Folders**, **Images**, **Media**, **Files**, or **Drives**). Enable **Turbo mode** to create and copy the link immediately from Explorer. A full drive still requires confirmation. If the saved IP address disappears, Clutch asks you to select a connection again.
+In **Settings › General**, turn on **File Explorer menu**. Clutch registers a native Windows 11 top-level `IExplorerCommand` sparse package (when Windows Developer Mode is enabled, appearing as a single entry in both the modern menu and *Show more options*) or falls back to the classic context menu verb when Developer Mode is off. Right-clicking opens the share composer pre-filled with the saved defaults for that item category (**Folders**, **Images**, **Media**, **Files**, or **Drives**). Enable **Turbo mode** to create and copy the link immediately from Explorer. A full drive still requires confirmation. If the saved IP address disappears, Clutch asks you to select a connection again.
 
-Preferences live in `%LOCALAPPDATA%\Clutch\settings.json`. Active links and PINs live in memory.
+Preferences live in `%LOCALAPPDATA%\Clutch\settings.json`. Active links and passwords live in memory.
 
 ### Access
 
 | Option | What the recipient can do |
 | --- | --- |
 | Read | Browse folders or multi-item batches, preview supported attachments inline, download individual files (with resumable byte ranges), and download folders/batches as streamed ZIPs |
-| Read & write | Everything in Read, plus uploading files, creating folders, and deleting/renaming items via the browser or WebDAV (single folders and drives) |
-| 6-digit PIN | Require a temporary 6-digit PIN on the browser unlock page and as the WebDAV password (any username accepted) |
-| WebDAV access | Mount the shared folder or batch at `http://<ip>:<port>/` in compatible WebDAV clients (Guest when no PIN is set; Registered User with any username + PIN when protected) |
+| Read & write | Everything in Read, plus uploading files, creating folders, and deleting/renaming items via the browser or SMB (single folders and drives) |
+| Temporary password | Require the generated credentials via HTTP Basic Auth for browser links and NTLMv2 (`clutch` or `guest` + password) for SMB shares |
+| SMB network share | Mount a shared folder or drive natively at `smb://<ip>:<port>` from iPhone/iPad Files, macOS Finder, Android SMB file managers, or Linux — no Administrator/UAC elevation or port-445 conflicts |
 
-Files always use Read access. WebDAV is opt-in for folders and drives. It supports OPTIONS, PROPFIND (depth 0, 1, or 1,noroot), GET and HEAD under Read, and adds PUT, MKCOL, DELETE, MOVE, COPY, LOCK, UNLOCK and PROPPATCH under Read & write. Clients that require encrypted WebDAV may still reject HTTP endpoints; in particular, [Windows WebClient restricts Basic authentication over HTTP](https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector). Clutch creates no local accounts, SMB shares or firewall exceptions.
+Files always use Read access. SMB network sharing is opt-in for single folders and drives. Clutch embeds a userspace SMB2/3 server (with Apple `AAPL` extensions, `srvsvc` share listing, Guest access when no password is set, and NTLMv2 Registered User access when protected) on an ephemeral TCP port. Clutch creates no Windows local accounts, system SMB shares, or firewall rules.
 
 ## Network and privacy
 
@@ -54,7 +54,7 @@ For host development, run `cargo test --locked` and `cargo clippy --locked --all
 
 * `desktop/` contains C# and XAML, single-instance activation, Explorer registration, preferences and the private process client. All sender controls are native. The Windows App SDK supplies some transitive WebView2 assemblies, but Clutch never creates a WebView.
 * `src/control.rs` and `src/session.rs` manage the line-delimited JSON control pipe, random capabilities, QR data, lifetimes and cancellation. There is no remote management API. Losing the parent pipe shuts down the host.
-* `src/files/` and `src/files.rs` enforce a common filesystem boundary for the browser, ZIP downloads and WebDAV. Windows handle checks reject path redirects and short-name aliases.
-* `src/http/`, `src/http.rs` and `src/dav.rs` implement HTTP/1 transfers and read-only DAV. `src/page.rs` and `src/guest/` render the recipient page without JavaScript or external assets.
+* `src/files/` and `src/files.rs` enforce a common filesystem boundary for browser browsing, uploads, and ZIP downloads. Windows handle checks reject path redirects and short-name aliases.
+* `src/http/`, `src/http.rs` and `src/smb.rs` implement HTTP/1 transfers and embedded userspace SMB2/3 sharing. `src/page.rs` and `src/guest/` render the recipient page without JavaScript or external assets.
 
 Clutch is available under the [MIT license](LICENSE).

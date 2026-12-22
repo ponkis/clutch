@@ -28,7 +28,7 @@ pub enum PreviewKind {
     Text,
 }
 
-pub fn mime_type(name: &str) -> &'static str {
+fn mime_type(name: &str) -> &'static str {
     let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
         "jpg" | "jpeg" => "image/jpeg",
@@ -76,14 +76,14 @@ pub fn preview_kind(name: &str) -> Option<PreviewKind> {
     }
 }
 
-pub fn etag(size: u64, modified: Option<SystemTime>) -> String {
+fn etag(size: u64, modified: Option<SystemTime>) -> String {
     let secs = modified
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs());
     format!("\"{size}-{secs}\"")
 }
 
-pub fn http_modified(modified: Option<SystemTime>) -> Option<String> {
+fn http_modified(modified: Option<SystemTime>) -> Option<String> {
     let time = modified.filter(|t| {
         t.duration_since(UNIX_EPOCH)
             .is_ok_and(|d| d.as_secs() < 253_402_300_800)
@@ -128,7 +128,6 @@ fn range(value: &str, size: u64) -> Option<(u64, u64)> {
 pub enum ServeMode {
     Download,
     Preview,
-    Dav,
 }
 
 pub async fn serve_file(
@@ -160,7 +159,6 @@ pub async fn serve_file(
             }
             (mime_type(&name), Some("inline".to_owned()), false)
         }
-        ServeMode::Dav => (mime_type(&name), None, true),
     };
     let mut file = File::from_std(file);
     let mut response = Response::builder()
@@ -220,23 +218,6 @@ pub async fn download(
     headers: HeaderMap,
 ) -> Response {
     serve_file(share, relative, method, headers, ServeMode::Download).await
-}
-
-pub async fn stream_to_file(share: &Share, body: Body, mut file: File) -> Result<(), StatusCode> {
-    let mut stream = body.into_data_stream();
-    while let Some(chunk) = stream.next().await {
-        if !share.active() {
-            return Err(StatusCode::NOT_FOUND);
-        }
-        let bytes = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
-        file.write_all(&bytes)
-            .await
-            .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
-    }
-    file.flush()
-        .await
-        .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
-    Ok(())
 }
 
 /// Streams a `multipart/form-data` browser upload directly into confined files.

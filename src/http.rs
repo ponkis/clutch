@@ -1,10 +1,7 @@
 mod transfers;
-pub use transfers::{
-    PreviewKind, ServeMode, download, etag, http_modified, mime_type, preview_kind, serve_file,
-    stream_to_file,
-};
+pub use transfers::{PreviewKind, ServeMode, download, preview_kind, serve_file};
 
-use crate::{Share, dav, page};
+use crate::{Share, page};
 use axum::{
     body::Body,
     extract::Query,
@@ -16,13 +13,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::Deserialize;
-use std::{
-    convert::Infallible,
-    io::Read,
-    net::IpAddr,
-    sync::{Arc, atomic::Ordering},
-    time::Duration,
-};
+use std::{convert::Infallible, io::Read, net::IpAddr, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
 use tokio::{net::TcpListener, sync::Semaphore, time};
 use tokio_stream::StreamExt;
@@ -125,16 +116,17 @@ async fn read_small_body(body: Body, limit: usize) -> Result<Vec<u8>, StatusCode
     Ok(data)
 }
 
-fn pin_matches(expected: &str, supplied: &str) -> bool {
-    let clean: String = supplied
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace() && *c != '-')
-        .collect();
-    bool::from(expected.as_bytes().ct_eq(clean.as_bytes()))
+fn valid_host(share: &Share, headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let host = host.trim();
+    host.eq_ignore_ascii_case(&share.addr.to_string())
+        || host.eq_ignore_ascii_case(&share.addr.ip().to_string())
 }
 
-fn basic_authenticated(share: &Share, headers: &HeaderMap) -> bool {
-    let Some(expected_pin) = &share.password else {
+fn authenticated(share: &Share, headers: &HeaderMap) -> bool {
+    let Some(expected_password) = &share.password else {
         return false;
     };
     let Some(raw) = headers
@@ -158,40 +150,14 @@ fn basic_authenticated(share: &Share, headers: &HeaderMap) -> bool {
     let Some((_user, pass)) = credentials.split_once(':') else {
         return false;
     };
-    // Accept any username (clutch, guest, capitalized, etc.) as long as the PIN matches.
-    pin_matches(expected_pin, pass)
-}
-
-fn cookie_authenticated(share: &Share, headers: &HeaderMap) -> bool {
-    let Some(expected) = &share.cookie_token else {
-        return false;
-    };
-    let cookie_name = format!("clutch_{}", share.id);
-    for raw in headers.get_all(header::COOKIE) {
-        let Ok(text) = raw.to_str() else {
-            continue;
-        };
-        for pair in text.split(';') {
-            let Some((k, v)) = pair.trim().split_once('=') else {
-                continue;
-            };
-            if k == cookie_name && bool::from(expected.as_bytes().ct_eq(v.as_bytes())) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn browser_authenticated(share: &Share, headers: &HeaderMap) -> bool {
-    cookie_authenticated(share, headers) || basic_authenticated(share, headers)
+    bool::from(expected_password.as_bytes().ct_eq(pass.as_bytes()))
 }
 
 fn unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,
         [(header::WWW_AUTHENTICATE, "Basic realm=\"Clutch\"")],
-        "Enter the temporary PIN from the sender.",
+        "Enter the temporary username and password from the sender.",
     )
         .into_response()
 }
@@ -236,84 +202,27 @@ async fn route(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if !share.active()
-        || headers
-            .get(header::HOST)
-            .is_none_or(|v| v != share.addr.to_string().as_str())
-    {
+    if !share.active() || !valid_host(&share, &headers) {
         drain_body(body).await;
         return missing();
     }
     let path = uri.path();
     let base = share.base();
-
-    // Browser routes live cleanly under `/s/<id>/...`.
-    if let Some(action) = path.strip_prefix(&base)
-        && matches!(
-            action,
-            "" | "/"
-                | "/unlock"
-                | "/download"
-                | "/preview"
-                | "/zip"
-                | "/upload"
-                | "/mkdir"
-                | "/delete"
-        )
-    {
-        let action = action.to_owned();
-        return route_browser(share, method, uri, headers, body, base, &action).await;
+    let Some(action) = path.strip_prefix(&base) else {
+        drain_body(body).await;
+        return missing();
+    };
+    if !matches!(
+        action,
+        "" | "/" | "/download" | "/preview" | "/zip" | "/upload" | "/mkdir" | "/delete"
+    ) {
+        drain_body(body).await;
+        return missing();
     }
-
-    // WebDAV lives cleanly at root `/` (e.g. `http://192.168.1.66:64449/`) and `/dav/` alias.
-    if share.dav && !path.starts_with("/s/") {
-        if share.protect && !basic_authenticated(&share, &headers) {
-            drain_body(body).await;
-            return unauthorized();
-        }
-        let (dav_base, tail) = if path == "/dav" {
-            ("/dav".to_owned(), "")
-        } else if let Some(rest) = path.strip_prefix("/dav/") {
-            ("/dav".to_owned(), rest)
-        } else {
-            (String::new(), path.strip_prefix('/').unwrap_or(path))
-        };
-        let Ok(relative) = percent_decode_str(tail.strip_suffix('/').unwrap_or(tail)).decode_utf8()
-        else {
-            drain_body(body).await;
-            return StatusCode::BAD_REQUEST.into_response();
-        };
-        let stream_body = if method.as_str() == "PUT" {
-            body
-        } else {
-            drain_body(body).await;
-            Body::empty()
-        };
-        return dav::respond(
-            share,
-            method,
-            headers,
-            relative.into_owned(),
-            dav_base,
-            path.to_owned(),
-            stream_body,
-        )
-        .await;
+    if share.protect && !authenticated(&share, &headers) {
+        drain_body(body).await;
+        return unauthorized();
     }
-
-    drain_body(body).await;
-    missing()
-}
-
-async fn route_browser(
-    share: Arc<Share>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    body: Body,
-    base: String,
-    action: &str,
-) -> Response {
     let Ok(Query(Target {
         path: relative,
         page,
@@ -322,68 +231,6 @@ async fn route_browser(
         drain_body(body).await;
         return StatusCode::BAD_REQUEST.into_response();
     };
-
-    // PIN unlock form handler for protected shares.
-    if action == "/unlock" {
-        if method != Method::POST {
-            drain_body(body).await;
-            return StatusCode::METHOD_NOT_ALLOWED.into_response();
-        }
-        let Ok(form) = read_small_body(body, MAX_FORM_BYTES).await else {
-            return StatusCode::BAD_REQUEST.into_response();
-        };
-        let next = parse_form_field(&form, "next").unwrap_or_default();
-        let Some(expected) = &share.password else {
-            return redirect_folder(&base, &next);
-        };
-        let supplied = parse_form_field(&form, "pin").unwrap_or_default();
-        if pin_matches(expected, &supplied)
-            && let Some(token) = &share.cookie_token
-        {
-            let cookie = format!(
-                "clutch_{}={token}; Path={base}/; HttpOnly; SameSite=Lax",
-                share.id
-            );
-            let location = format!(
-                "{base}/?path={}",
-                utf8_percent_encode(&next, NON_ALPHANUMERIC)
-            );
-            return (
-                StatusCode::SEE_OTHER,
-                [(header::SET_COOKIE, cookie), (header::LOCATION, location)],
-            )
-                .into_response();
-        }
-        let tries = share.failed_pins.fetch_add(1, Ordering::Relaxed) + 1;
-        let delay = if tries >= 5 { 1000 } else { 250 };
-        time::sleep(Duration::from_millis(delay)).await;
-        return (
-            StatusCode::UNAUTHORIZED,
-            Html(page::pin_prompt(&base, &next, share.scope.name(), true)),
-        )
-            .into_response();
-    }
-
-    if share.protect && !browser_authenticated(&share, &headers) {
-        drain_body(body).await;
-        if matches!(action, "" | "/") && (method == Method::GET || method == Method::HEAD) {
-            let mut resp = (
-                StatusCode::UNAUTHORIZED,
-                Html(page::pin_prompt(
-                    &base,
-                    &relative,
-                    share.scope.name(),
-                    false,
-                )),
-            )
-                .into_response();
-            if method == Method::HEAD {
-                *resp.body_mut() = Body::empty();
-            }
-            return resp;
-        }
-        return unauthorized();
-    }
 
     // Browser write endpoints (POST only, strictly gated on Access::ReadWrite).
     if matches!(action, "/upload" | "/mkdir" | "/delete") {

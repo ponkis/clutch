@@ -17,14 +17,14 @@ internal sealed record CategoryDefaults(
     int Minutes = 60,
     string Access = "read",
     bool Protect = false,
-    bool Dav = false)
+    bool Smb = false)
 {
-    public CategoryDefaults Sanitize(bool allowWriteAndDav)
+    public CategoryDefaults Sanitize(bool allowWriteAndSmb)
     {
         int minutes = Minutes is > 0 and <= 10080 ? Minutes : 60;
-        string access = allowWriteAndDav && Access == "readwrite" ? "readwrite" : "read";
-        bool dav = allowWriteAndDav && Dav;
-        return new(minutes, access, Protect, dav);
+        string access = allowWriteAndSmb && Access == "readwrite" ? "readwrite" : "read";
+        bool smb = allowWriteAndSmb && Smb;
+        return new(minutes, access, Protect, smb);
     }
 }
 
@@ -87,18 +87,38 @@ internal sealed record Preferences(
             {
                 int minutes = minsProp.TryGetInt32(out int m) && m is > 0 and <= 10080 ? m : 60;
                 bool protect = root.TryGetProperty("Protect", out var p) && p.ValueKind == JsonValueKind.True;
-                bool dav = root.TryGetProperty("Dav", out var d) && d.ValueKind == JsonValueKind.True;
+                bool smb = (root.TryGetProperty("Smb", out var s) && s.ValueKind == JsonValueKind.True)
+                    || (root.TryGetProperty("Dav", out var d) && d.ValueKind == JsonValueKind.True);
                 bool turbo = root.TryGetProperty("Turbo", out var t) && t.ValueKind == JsonValueKind.True;
                 string? ip = root.TryGetProperty("Ip", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
-                var folderDef = new CategoryDefaults(minutes, "read", protect, dav);
+                var folderDef = new CategoryDefaults(minutes, "read", protect, smb);
                 var fileDef = new CategoryDefaults(minutes, "read", protect, false);
                 return new Preferences(turbo, ip, folderDef, fileDef, fileDef, fileDef, folderDef with { Protect = true }).Normalized();
             }
             var value = JsonSerializer.Deserialize<Preferences>(raw);
-            if (value != null) return value.Normalized();
+            if (value != null)
+            {
+                // Migrate legacy "Dav" field on category objects into "Smb" when "Smb" is absent.
+                var folders = MigrateLegacyDav(root, "Folders", value.Folders ?? DefaultFolders);
+                var drives = MigrateLegacyDav(root, "Drives", value.Drives ?? DefaultDrives);
+                return (value with { Folders = folders, Drives = drives }).Normalized();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
         return new Preferences().Normalized();
+    }
+
+    private static CategoryDefaults MigrateLegacyDav(JsonElement root, string key, CategoryDefaults current)
+    {
+        if (root.TryGetProperty(key, out var elem)
+            && elem.ValueKind == JsonValueKind.Object
+            && !elem.TryGetProperty("Smb", out _)
+            && elem.TryGetProperty("Dav", out var davProp)
+            && davProp.ValueKind == JsonValueKind.True)
+        {
+            return current with { Smb = true };
+        }
+        return current;
     }
 
     public void Save()
@@ -132,7 +152,7 @@ internal static class ShareCategories
         return ShareCategory.File;
     }
 
-    public static bool SupportsWriteAndDav(ShareCategory category) =>
+    public static bool SupportsWriteAndSmb(ShareCategory category) =>
         category is ShareCategory.Folder or ShareCategory.Drive;
 
     public static string Title(ShareCategory category) => category switch
@@ -147,7 +167,7 @@ internal static class ShareCategories
 
     public static string Subtitle(ShareCategory category) => category switch
     {
-        ShareCategory.Folder => "Expiration, Read or Read & write permissions, password, and WebDAV.",
+        ShareCategory.Folder => "Expiration, Read or Read & write permissions, password, and SMB network share.",
         ShareCategory.Image => "Defaults for photos and image files (.jpg, .png, .webp, .heic, and more).",
         ShareCategory.Media => "Defaults for video and audio files (.mp4, .mov, .mp3, .wav, and more).",
         ShareCategory.File => "Fallback defaults for documents, archives, and all other files.",
@@ -199,19 +219,16 @@ internal static class ExplorerMenu
 
     public static bool Enabled => ModernEnabled || LegacyEnabled;
 
-    /// <summary>
-    /// Registers or unregisters both the modern Windows 11 top-level IExplorerCommand sparse
-    /// package and the legacy context menu verb. Returns a status message for the user.
-    /// </summary>
-    public static async Task<string> SetEnabledAsync(bool enabled)
+    private static void DeleteLegacyKeys()
+    {
+        foreach (string type in Classes)
+            Registry.CurrentUser.DeleteSubKeyTree(Key(type), false);
+    }
+
+    private static void WriteLegacyKeys()
     {
         foreach (string type in Classes)
         {
-            if (!enabled)
-            {
-                Registry.CurrentUser.DeleteSubKeyTree(Key(type), false);
-                continue;
-            }
             using var key = Registry.CurrentUser.CreateSubKey(Key(type));
             key.SetValue(null, "Share with Clutch");
             key.SetValue("Icon", $"\"{Environment.ProcessPath}\",0");
@@ -219,11 +236,35 @@ internal static class ExplorerMenu
             using var command = key.CreateSubKey("command");
             command.SetValue(null, Command);
         }
+    }
 
+    /// <summary>
+    /// Windows 11 automatically shows sparse package IExplorerCommand verbs in both the
+    /// modern menu and "Show more options". Clean up redundant legacy registry entries if
+    /// an earlier version wrote both.
+    /// </summary>
+    public static void DeduplicateLegacyIfModernActive()
+    {
+        try
+        {
+            if (ModernEnabled && LegacyEnabled)
+                DeleteLegacyKeys();
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Registers or unregisters the File Explorer context menu. Prefers the Windows 11
+    /// top-level IExplorerCommand sparse package (which covers both modern and classic menus
+    /// with a single entry) and falls back to legacy registry keys when Developer Mode is off.
+    /// </summary>
+    public static async Task<string> SetEnabledAsync(bool enabled)
+    {
         string manifest = Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml");
         var pm = new PackageManager();
         if (!enabled)
         {
+            DeleteLegacyKeys();
             foreach (var pkg in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
             {
                 var op = await pm.RemovePackageAsync(pkg.Id.FullName);
@@ -232,28 +273,34 @@ internal static class ExplorerMenu
             return "File Explorer menu disabled";
         }
 
-        if (!File.Exists(manifest))
-            return "File Explorer menu enabled (classic menu)";
-
-        try
+        if (File.Exists(manifest))
         {
-            // Remove any prior registration pointing at an old folder before re-registering.
-            foreach (var existing in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
-                await pm.RemovePackageAsync(existing.Id.FullName);
-
-            var options = new RegisterPackageOptions
+            try
             {
-                ExternalLocationUri = new Uri(AppContext.BaseDirectory),
-                DeveloperMode = true,
-                AllowUnsigned = true
-            };
-            var result = await pm.RegisterPackageByUriAsync(new Uri(manifest), options);
-            if (result.ExtendedErrorCode != null) throw result.ExtendedErrorCode;
-            return "Windows 11 File Explorer menu enabled";
+                // Remove any prior registration pointing at an old folder before re-registering.
+                foreach (var existing in pm.FindPackagesForUser("").Where(p => p.Id.Name == PackageName).ToList())
+                    await pm.RemovePackageAsync(existing.Id.FullName);
+
+                var options = new RegisterPackageOptions
+                {
+                    ExternalLocationUri = new Uri(AppContext.BaseDirectory),
+                    DeveloperMode = true,
+                    AllowUnsigned = true
+                };
+                var result = await pm.RegisterPackageByUriAsync(new Uri(manifest), options);
+                if (result.ExtendedErrorCode != null) throw result.ExtendedErrorCode;
+                // Remove legacy keys so "Show more options" never shows a duplicate entry.
+                DeleteLegacyKeys();
+                return "Windows 11 File Explorer menu enabled";
+            }
+            catch (Exception)
+            {
+                WriteLegacyKeys();
+                return "Enabled under Show more options (turn on Windows Developer Mode for the top-level menu)";
+            }
         }
-        catch (Exception)
-        {
-            return "Enabled under Show more options (turn on Windows Developer Mode for the top-level menu)";
-        }
+
+        WriteLegacyKeys();
+        return "File Explorer menu enabled (classic menu)";
     }
 }

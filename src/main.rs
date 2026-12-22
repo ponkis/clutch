@@ -1,10 +1,10 @@
 //! Only the parent process can manage shares, via stdin and stdout.
 mod control;
-mod dav;
 mod files;
 mod http;
 mod page;
 mod session;
+mod smb;
 
 use session::Share;
 use std::io::{self, BufRead, Write};

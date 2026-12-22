@@ -1,11 +1,13 @@
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
@@ -60,7 +62,6 @@ public sealed partial class MainWindow : Window
     private uint lastDpi;
     private int lockedWidthPx, lockedHeightPx;
     private bool exiting, asking, refreshing, busy, initialized, dropActive, heroElevated;
-    private Storyboard? arrowBounce;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
@@ -101,7 +102,14 @@ public sealed partial class MainWindow : Window
         SetWindowSubclass(hwnd, subclassDelegate, SubclassId, 0);
 
         Notice.Shadow = new ThemeShadow();
-        Notice.Translation = new System.Numerics.Vector3(0, 0, 32);
+        Notice.Translation = new Vector3(0, 0, 32);
+        Notice.Closed += (_, _) => NoticeHost.Visibility = Visibility.Collapsed;
+        ExplorerMenu.DeduplicateLegacyIfModernActive();
+
+        // Enable GPU compositor Translation animations on animated surfaces.
+        foreach (UIElement el in new UIElement[] { Home, SettingsView, Form, Result, BrowserPanel, SmbPanel, NoticeHost, IllusGroup, IllusPapers, DropButtons })
+            ElementCompositionPreview.SetIsTranslationEnabled(el, true);
+        ElementCompositionPreview.GetElementVisual(HeroScrollDivider).Opacity = 0f;
 
         ApplyFixedWindowSize(center: true);
         ApplyAccentTint();
@@ -120,11 +128,15 @@ public sealed partial class MainWindow : Window
             RemoveWindowSubclass(hwnd, subclassDelegate, SubclassId);
             timer.Stop();
             dismiss.Stop();
-            arrowBounce?.Stop();
             CleanupAllTempFiles();
             host.Dispose();
         };
-        dismiss.Tick += (_, _) => { Notice.IsOpen = false; dismiss.Stop(); };
+        dismiss.Tick += (_, _) =>
+        {
+            Notice.IsOpen = false;
+            NoticeHost.Visibility = Visibility.Collapsed;
+            dismiss.Stop();
+        };
         timer.Tick += async (_, _) =>
         {
             if (refreshing || busy || exiting || asking) return;
@@ -230,6 +242,7 @@ public sealed partial class MainWindow : Window
         busy = true;
         Pages.IsHitTestVisible = false;
         Notice.IsOpen = false;
+        NoticeHost.Visibility = Visibility.Collapsed;
         try { await operation(); }
         catch (Exception ex)
         {
@@ -287,17 +300,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void SetFooter(FrameworkElement? activeFooter)
+    {
+        FooterCompose.Visibility = When(activeFooter == FooterCompose);
+        FooterResult.Visibility = When(activeFooter == FooterResult);
+        FooterBar.Visibility = When(activeFooter != null);
+    }
+
     private void SetPage(FrameworkElement page, bool back = false)
     {
         bool wasDifferent = page.Visibility != Visibility.Visible;
         foreach (var child in Pages.Children)
             child.Visibility = child == page ? Visibility.Visible : Visibility.Collapsed;
+        SetFooter(page == Form ? FooterCompose : page == Result ? FooterResult : null);
         Scroll.ChangeView(null, 0, null, true);
         SetHeroDivider(false);
         if (page != Result)
         {
             selected = null;
-            Link.Text = DavAddress.Text = PinDisplay.Text = "";
+            Link.Text = BrowserUser.Text = BrowserPass.Text = "";
+            SmbAddress.Text = SmbShareName.Text = SmbUser.Text = SmbPass.Text = "";
             Code.Source = null;
         }
         if (page != Form && page != Result)
@@ -309,39 +331,48 @@ public sealed partial class MainWindow : Window
         initialized = true;
     }
 
-    private static void AnimateEnter(FrameworkElement target, bool back)
+    // --- Smooth GPU Microsoft.UI.Composition Fluent Motion ---
+
+    private static void AnimateEnter(UIElement target, bool back)
     {
-        if (target.RenderTransform is not CompositeTransform ct)
-        {
-            ct = new CompositeTransform();
-            target.RenderTransform = ct;
-        }
-        var sb = new Storyboard();
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        var comp = visual.Compositor;
+        var decelerate = comp.CreateCubicBezierEasingFunction(new Vector2(0.0f, 0.0f), new Vector2(0.0f, 1.0f));
 
-        var fade = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            Duration = TimeSpan.FromMilliseconds(180),
-            EasingFunction = ease
-        };
-        Storyboard.SetTarget(fade, target);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        sb.Children.Add(fade);
+        var slide = comp.CreateVector3KeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(back ? 240 : 280);
+        slide.InsertKeyFrame(0.0f, back ? new Vector3(-12f, 0f, 0f) : new Vector3(0f, 14f, 0f));
+        slide.InsertKeyFrame(1.0f, Vector3.Zero, decelerate);
 
-        var slide = new DoubleAnimation
-        {
-            From = back ? -14 : 16,
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(220),
-            EasingFunction = ease
-        };
-        Storyboard.SetTarget(slide, ct);
-        Storyboard.SetTargetProperty(slide, back ? "TranslateX" : "TranslateY");
-        if (back) ct.TranslateY = 0; else ct.TranslateX = 0;
-        sb.Children.Add(slide);
-        sb.Begin();
+        var fade = comp.CreateScalarKeyFrameAnimation();
+        fade.Duration = TimeSpan.FromMilliseconds(210);
+        fade.InsertKeyFrame(0.0f, 0.0f);
+        fade.InsertKeyFrame(1.0f, 1.0f, decelerate);
+
+        visual.StartAnimation("Translation", slide);
+        visual.StartAnimation("Opacity", fade);
+    }
+
+    private static void AnimateTabSlide(UIElement target, bool fromRight)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        var comp = visual.Compositor;
+        var decelerate = comp.CreateCubicBezierEasingFunction(new Vector2(0.0f, 0.0f), new Vector2(0.0f, 1.0f));
+
+        var slide = comp.CreateVector3KeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(230);
+        slide.InsertKeyFrame(0.0f, new Vector3(fromRight ? 10f : -10f, 0f, 0f));
+        slide.InsertKeyFrame(1.0f, Vector3.Zero, decelerate);
+
+        var fade = comp.CreateScalarKeyFrameAnimation();
+        fade.Duration = TimeSpan.FromMilliseconds(180);
+        fade.InsertKeyFrame(0.0f, 0.0f);
+        fade.InsertKeyFrame(1.0f, 1.0f, decelerate);
+
+        visual.StartAnimation("Translation", slide);
+        visual.StartAnimation("Opacity", fade);
     }
 
     private void Scroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
@@ -353,16 +384,13 @@ public sealed partial class MainWindow : Window
     private void SetHeroDivider(bool elevated)
     {
         heroElevated = elevated;
-        var sb = new Storyboard();
-        var anim = new DoubleAnimation
-        {
-            To = elevated ? 1 : 0,
-            Duration = TimeSpan.FromMilliseconds(140)
-        };
-        Storyboard.SetTarget(anim, HeroScrollDivider);
-        Storyboard.SetTargetProperty(anim, "Opacity");
-        sb.Children.Add(anim);
-        sb.Begin();
+        var visual = ElementCompositionPreview.GetElementVisual(HeroScrollDivider);
+        var comp = visual.Compositor;
+        var anim = comp.CreateScalarKeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(180);
+        anim.InsertKeyFrame(1.0f, elevated ? 1.0f : 0.0f,
+            comp.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f)));
+        visual.StartAnimation("Opacity", anim);
     }
 
     private async void HeroBack_Click(object sender, RoutedEventArgs e)
@@ -378,21 +406,27 @@ public sealed partial class MainWindow : Window
     private void Message(string text, InfoBarSeverity severity = InfoBarSeverity.Success)
     {
         dismiss.Stop();
+        NoticeHost.Visibility = Visibility.Visible;
         Notice.Severity = severity;
         Notice.Message = text;
         Notice.IsOpen = true;
 
-        var sb = new Storyboard();
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
-        var fade = new DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromMilliseconds(160), EasingFunction = ease };
-        Storyboard.SetTarget(fade, NoticeHost);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        sb.Children.Add(fade);
-        var slide = new DoubleAnimation { From = 18, To = 0, Duration = TimeSpan.FromMilliseconds(200), EasingFunction = ease };
-        Storyboard.SetTarget(slide, NoticeTransform);
-        Storyboard.SetTargetProperty(slide, "TranslateY");
-        sb.Children.Add(slide);
-        sb.Begin();
+        var visual = ElementCompositionPreview.GetElementVisual(NoticeHost);
+        var comp = visual.Compositor;
+        var spring = comp.CreateSpringVector3Animation();
+        spring.InitialValue = new Vector3(0f, 16f, 0f);
+        spring.FinalValue = Vector3.Zero;
+        spring.DampingRatio = 0.82f;
+        spring.Period = TimeSpan.FromMilliseconds(45);
+
+        var fade = comp.CreateScalarKeyFrameAnimation();
+        fade.Duration = TimeSpan.FromMilliseconds(180);
+        fade.InsertKeyFrame(0.0f, 0.0f);
+        fade.InsertKeyFrame(1.0f, 1.0f,
+            comp.CreateCubicBezierEasingFunction(new Vector2(0.0f, 0.0f), new Vector2(0.0f, 1.0f)));
+
+        visual.StartAnimation("Translation", spring);
+        visual.StartAnimation("Opacity", fade);
 
         if (severity is InfoBarSeverity.Success or InfoBarSeverity.Informational)
             dismiss.Start();
@@ -463,7 +497,7 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             Content = new StackPanel { Spacing = 2, Children = { name, info } }
         };
-        ToolTipService.SetToolTip(details, $"{share.Path}\nShow link, QR code, and WebDAV details");
+        ToolTipService.SetToolTip(details, $"{share.Path}\nShow link, QR code, and SMB details");
         details.Click += async (_, _) => await Run(() => ShowLink(share, false));
         var copy = new Button { Content = "Copy link", Style = (Style)Application.Current.Resources["Choice"], Padding = new Thickness(12, 6, 12, 6) };
         copy.Click += (_, _) => Copy(share.Url, "Link copied");
@@ -486,10 +520,10 @@ public sealed partial class MainWindow : Window
     private static string Summary(Share share)
     {
         var access = share.Access == "readwrite" ? "Read & write" : "Read";
-        var dav = share.DavUrl != null ? "  ·  WebDAV" : "";
-        var pin = share.Protect ? "  ·  PIN" : "";
+        var smb = share.SmbUrl != null ? "  ·  SMB" : "";
+        var pwd = share.Protect ? "  ·  Password" : "";
         var transfers = share.Downloads == 0 ? "" : $"  ·  {share.Downloads} started";
-        return $"{access}{dav}{pin}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
+        return $"{access}{smb}{pwd}  ·  Until {share.End:MMM d}, {share.End:t}{transfers}";
     }
 
     private async Task Stop(string? id)
@@ -688,7 +722,6 @@ public sealed partial class MainWindow : Window
                 await Configure(candidatePaths);
                 return;
             }
-            // Convert plain text clipboard snippet into a shareable .txt note.
             string tempDir = Path.Combine(Path.GetTempPath(), "Clutch", "clipboard");
             Directory.CreateDirectory(tempDir);
             string notePath = Path.Combine(tempDir, $"Note-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
@@ -700,7 +733,7 @@ public sealed partial class MainWindow : Window
         Message("Copy files, a screenshot, or text first, then press Ctrl+V.", InfoBarSeverity.Informational);
     }
 
-    // --- DropZone Drag & Drop Animations ---
+    // --- Calm, Subtle GPU Composition DropZone Animation ---
     private void DropZone_DragEnter(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
@@ -737,8 +770,8 @@ public sealed partial class MainWindow : Window
         if (active)
         {
             DropZone.BorderBrush = new SolidColorBrush(accentColor);
-            DropTitle.Text = "Release to share";
-            DropSubtitle.Text = "Drop files or folders to create a share link.";
+            DropTitle.Text = "Drop to share";
+            DropSubtitle.Text = "Release to configure and create a link.";
             DropButtons.IsHitTestVisible = false;
         }
         else
@@ -749,57 +782,39 @@ public sealed partial class MainWindow : Window
             DropButtons.IsHitTestVisible = true;
         }
 
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(200);
-        var sb = new Storyboard();
+        // Smooth GPU Composition spring for the illustration unit + gentle button fade.
+        var illusVis = ElementCompositionPreview.GetElementVisual(IllusGroup);
+        var comp = illusVis.Compositor;
+        illusVis.CenterPoint = new Vector3((float)IllusGroup.Width / 2f, (float)IllusGroup.Height / 2f, 0f);
 
-        AddDouble(sb, DropZoneTransform, "ScaleX", active ? 1.015 : 1.0, dur, ease);
-        AddDouble(sb, DropZoneTransform, "ScaleY", active ? 1.015 : 1.0, dur, ease);
-        AddDouble(sb, DropButtons, "Opacity", active ? 0 : 1, TimeSpan.FromMilliseconds(160), ease);
-        AddDouble(sb, DropButtonsTransform, "TranslateY", active ? 14 : 0, dur, ease);
+        var scaleSpring = comp.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = active ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
+        scaleSpring.DampingRatio = 0.78f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(50);
+        illusVis.StartAnimation("Scale", scaleSpring);
 
-        AddDouble(sb, IllusPapersTransform, "TranslateY", active ? -10 : 0, dur, ease);
-        AddDouble(sb, IllusPapersTransform, "Rotation", active ? -2.5 : 0, dur, ease);
-        AddDouble(sb, IllusFrontTransform, "ScaleY", active ? 0.90 : 1.0, dur, ease);
-        AddDouble(sb, IllusFrontTransform, "SkewX", active ? -4.0 : 0.0, dur, ease);
-        AddDouble(sb, IllusDot1Transform, "ScaleX", active ? 1.28 : 1.0, dur, ease);
-        AddDouble(sb, IllusDot1Transform, "ScaleY", active ? 1.28 : 1.0, dur, ease);
-        AddDouble(sb, IllusPlusTransform, "ScaleX", active ? 1.25 : 1.0, dur, ease);
-        AddDouble(sb, IllusPlusTransform, "ScaleY", active ? 1.25 : 1.0, dur, ease);
-        AddDouble(sb, IllusDot2Transform, "ScaleX", active ? 1.3 : 1.0, dur, ease);
-        AddDouble(sb, IllusDot2Transform, "ScaleY", active ? 1.3 : 1.0, dur, ease);
-        sb.Begin();
+        var liftSpring = comp.CreateSpringVector3Animation();
+        liftSpring.FinalValue = active ? new Vector3(0f, -4f, 0f) : Vector3.Zero;
+        liftSpring.DampingRatio = 0.80f;
+        liftSpring.Period = TimeSpan.FromMilliseconds(50);
+        illusVis.StartAnimation("Translation", liftSpring);
 
-        arrowBounce?.Stop();
-        arrowBounce = null;
-        if (active)
-        {
-            arrowBounce = new Storyboard { RepeatBehavior = RepeatBehavior.Forever, AutoReverse = true };
-            var bob = new DoubleAnimation
-            {
-                From = 0,
-                To = -6,
-                Duration = TimeSpan.FromMilliseconds(480),
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            Storyboard.SetTarget(bob, IllusArrowTransform);
-            Storyboard.SetTargetProperty(bob, "TranslateY");
-            arrowBounce.Children.Add(bob);
-            arrowBounce.Begin();
-        }
-        else
-        {
-            var reset = new Storyboard();
-            AddDouble(reset, IllusArrowTransform, "TranslateY", 0, dur, ease);
-            reset.Begin();
-        }
-    }
+        var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f));
+        var papersVis = ElementCompositionPreview.GetElementVisual(IllusPapers);
+        var papersLift = comp.CreateVector3KeyFrameAnimation();
+        papersLift.Duration = TimeSpan.FromMilliseconds(240);
+        papersLift.InsertKeyFrame(1.0f, active ? new Vector3(0f, -3f, 0f) : Vector3.Zero, ease);
+        papersVis.StartAnimation("Translation", papersLift);
 
-    private static void AddDouble(Storyboard sb, DependencyObject target, string prop, double to, TimeSpan duration, EasingFunctionBase ease)
-    {
-        var anim = new DoubleAnimation { To = to, Duration = duration, EasingFunction = ease };
-        Storyboard.SetTarget(anim, target);
-        Storyboard.SetTargetProperty(anim, prop);
-        sb.Children.Add(anim);
+        var btnVis = ElementCompositionPreview.GetElementVisual(DropButtons);
+        var btnFade = comp.CreateScalarKeyFrameAnimation();
+        btnFade.Duration = TimeSpan.FromMilliseconds(200);
+        btnFade.InsertKeyFrame(1.0f, active ? 0.0f : 1.0f, ease);
+        btnVis.StartAnimation("Opacity", btnFade);
+
+        var btnShift = comp.CreateVector3KeyFrameAnimation();
+        btnShift.Duration = TimeSpan.FromMilliseconds(220);
+        btnShift.InsertKeyFrame(1.0f, active ? new Vector3(0f, 6f, 0f) : Vector3.Zero, ease);
+        btnVis.StartAnimation("Translation", btnShift);
     }
 }

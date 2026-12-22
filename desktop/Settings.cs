@@ -150,7 +150,7 @@ public sealed partial class MainWindow
                 SettingsCards.Children.Add(NavCard(
                     "\uE72D",
                     "Sharing defaults",
-                    "Configure default expiration, permissions, PIN, and WebDAV by category.",
+                    "Configure default expiration, permissions, password, and SMB by category.",
                     () => NavigateSettings(SettingsRoute.Defaults)));
                 break;
 
@@ -193,8 +193,8 @@ public sealed partial class MainWindow
                     "Preferred local IPv4 adapter when creating a new share link.",
                     networkPicker));
                 SettingsCards.Children.Add(CautionCard(
-                    "Unencrypted local transfer (HTTP)",
-                    "Only share on Wi-Fi or Ethernet you trust. Links, PINs, and files are sent without encryption while Clutch stays open."));
+                    "Local network transfer",
+                    "Only share on Wi-Fi or Ethernet you trust. Browser links use unencrypted HTTP, and shares stay active only while Clutch is open."));
                 break;
 
             case SettingsRoute.Defaults:
@@ -245,7 +245,7 @@ public sealed partial class MainWindow
     private void RenderCategoryDefaults(ShareCategory category)
     {
         var current = settings.For(category);
-        bool allowWriteAndDav = ShareCategories.SupportsWriteAndDav(category);
+        bool allowWriteAndSmb = ShareCategories.SupportsWriteAndSmb(category);
 
         int durationIndex = Array.IndexOf(Durations, current.Minutes);
         var expiryPicker = new ComboBox
@@ -266,7 +266,7 @@ public sealed partial class MainWindow
             $"Default lifetime before shared {ShareCategories.Title(category).ToLowerInvariant()} expire.",
             expiryPicker));
 
-        if (allowWriteAndDav)
+        if (allowWriteAndSmb)
         {
             var permPicker = new ComboBox
             {
@@ -289,8 +289,8 @@ public sealed partial class MainWindow
         }
 
         SettingsCards.Children.Add(ToggleCard(
-            "Require 6-digit PIN",
-            "Ask recipients for a temporary 6-digit code before opening the share.",
+            "Require temporary password",
+            "Generate a one-time password in addition to the private link.",
             current.Protect,
             on =>
             {
@@ -298,15 +298,15 @@ public sealed partial class MainWindow
                 SaveSettings(settings.WithCategory(category, updated));
             }));
 
-        if (allowWriteAndDav)
+        if (allowWriteAndSmb)
         {
             SettingsCards.Children.Add(ToggleCard(
-                "Enable WebDAV by default",
-                "Expose a short http://IP:PORT WebDAV server for compatible file managers.",
-                current.Dav,
+                "Enable SMB share by default",
+                "Expose a native smb://IP:PORT share for iPhone/iPad Files, macOS Finder, and SMB clients.",
+                current.Smb,
                 on =>
                 {
-                    var updated = settings.For(category) with { Dav = on };
+                    var updated = settings.For(category) with { Smb = on };
                     SaveSettings(settings.WithCategory(category, updated));
                 }));
         }
@@ -329,10 +329,10 @@ public sealed partial class MainWindow
     {
         int idx = Array.IndexOf(Durations, value.Minutes);
         string dur = idx >= 0 ? Labels[idx] : $"{value.Minutes} min";
-        if (!ShareCategories.SupportsWriteAndDav(category))
-            return value.Protect ? $"{dur} · PIN" : dur;
+        if (!ShareCategories.SupportsWriteAndSmb(category))
+            return value.Protect ? $"{dur} · Password" : dur;
         string perm = value.Access == "readwrite" ? "Read & write" : "Read";
-        string extras = (value.Protect ? " · PIN" : "") + (value.Dav ? " · WebDAV" : "");
+        string extras = (value.Protect ? " · Password" : "") + (value.Smb ? " · SMB" : "");
         return $"{dur} · {perm}{extras}";
     }
 
