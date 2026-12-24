@@ -237,8 +237,8 @@ public sealed partial class MainWindow : Window
         subclassDelegate = HandleWindowMessage;
         SetWindowSubclass(hwnd, subclassDelegate, SubclassId, 0);
 
-        Notice.Shadow = new ThemeShadow();
-        Notice.Translation = new Vector3(0, 0, 32);
+        NoticeSurface.Shadow = new ThemeShadow();
+        NoticeSurface.Translation = new Vector3(0, 0, 32);
         Notice.Closed += (_, _) => NoticeHost.Visibility = Visibility.Collapsed;
         ExplorerMenu.DeduplicateLegacyIfModernActive();
 
@@ -735,6 +735,9 @@ public sealed partial class MainWindow : Window
         StatusBarSurface.Background = new SolidColorBrush(isLight
             ? Color.FromArgb(0x07, 0, 0, 0)
             : Color.FromArgb(0x20, 0, 0, 0));
+        NoticeSurface.Background = new SolidColorBrush(isLight
+            ? Colors.White
+            : Color.FromArgb(255, 0x2C, 0x2C, 0x2E));
         UpdateStatusBar();
 
         if (live.Length > 0 && Home.Visibility == Visibility.Visible)
@@ -1199,7 +1202,23 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStatusBar()
     {
-        StatusTurboBtn.Style = (Style)Application.Current.Resources[settings.Turbo ? "StatusBarCautionButton" : "StatusBarButton"];
+        StatusBar.Visibility = When(settings.ShowStatusBar);
+
+        if (settings.Turbo)
+        {
+            var yellow = new SolidColorBrush(isLightTheme
+                ? Color.FromArgb(255, 0xE0, 0x96, 0x00)
+                : Color.FromArgb(255, 0xFF, 0xD4, 0x3B));
+            StatusTurboIcon.Fill = yellow;
+            StatusTurboIcon.Stroke = yellow;
+        }
+        else
+        {
+            StatusTurboIcon.Fill = new SolidColorBrush(Colors.Transparent);
+            StatusTurboIcon.Stroke = new SolidColorBrush(isLightTheme
+                ? Color.FromArgb(0x9E, 0, 0, 0)
+                : Color.FromArgb(0xC5, 255, 255, 255));
+        }
         string turboState = settings.Turbo ? Loc.Get("TurboOn") : Loc.Get("TurboOff");
         ToolTipService.SetToolTip(StatusTurboBtn, $"{turboState}\n{Loc.Get("TurboModeDesc")}");
         AutomationProperties.SetName(StatusTurboBtn, turboState);
@@ -1230,25 +1249,86 @@ public sealed partial class MainWindow : Window
             asking = true;
             try
             {
-                var body = new Grid { ColumnSpacing = 12, MaxWidth = 420 };
-                body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-                var icon = new FontIcon
+                Color cautionColor = isLightTheme
+                    ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
+                    : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
+                Color cautionTint = isLightTheme
+                    ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
+                    : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
+                var cautionBrush = new SolidColorBrush(cautionColor);
+
+                var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
+                triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
+                triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
+                triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
+                triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
+                triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
+                var triangleGeo = new PathGeometry();
+                triangleGeo.Figures.Add(triangleFigure);
+
+                var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
+                bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
+                var bangGeo = new PathGeometry();
+                bangGeo.Figures.Add(bangFigure);
+
+                var warnCanvas = new Canvas { Width = 24, Height = 22 };
+                warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
                 {
-                    Glyph = "\uE7BA",
-                    FontSize = 20,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 2, 0, 0),
-                    Style = (Style)Application.Current.Resources["CautionIcon"]
+                    Data = triangleGeo,
+                    Fill = new SolidColorBrush(cautionTint),
+                    Stroke = cautionBrush,
+                    StrokeThickness = 1.5,
+                    StrokeLineJoin = PenLineJoin.Round
+                });
+                warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+                {
+                    Data = bangGeo,
+                    Stroke = cautionBrush,
+                    StrokeThickness = 1.8,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+                var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
+                {
+                    Width = 2.1,
+                    Height = 2.1,
+                    Fill = cautionBrush
+                };
+                Canvas.SetLeft(warnDot, 10.95);
+                Canvas.SetTop(warnDot, 16.0);
+                warnCanvas.Children.Add(warnDot);
+
+                var iconView = new Viewbox
+                {
+                    Height = 68,
+                    Stretch = Stretch.Uniform,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = warnCanvas
                 };
                 var text = new TextBlock
                 {
                     Text = Loc.Get("TurboConfirmBody"),
                     TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13.5
+                    FontSize = 13.5,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
+                int resizePasses = 0;
+                text.SizeChanged += (_, e) =>
+                {
+                    if (resizePasses >= 2 || e.NewSize.Height < 20) return;
+                    double targetH = Math.Clamp(e.NewSize.Height, 44, 112);
+                    if (Math.Abs(iconView.Height - targetH) > 1.5)
+                    {
+                        resizePasses++;
+                        iconView.Height = targetH;
+                    }
+                };
+
+                var body = new Grid { ColumnSpacing = 16, MaxWidth = 440 };
+                body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
                 Grid.SetColumn(text, 1);
-                body.Children.Add(icon);
+                body.Children.Add(iconView);
                 body.Children.Add(text);
 
                 var dialog = CreateDialog(

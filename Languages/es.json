@@ -15,7 +15,7 @@
     "Close": "Cerrar",
     "OpenFolder": "Abrir carpeta",
 
-    "HeroShareNearby": "Compartir cerca",
+    "HeroShareNearby": "Clutch",
     "DropTitle": "Suelta archivos o carpetas aquí",
     "DropSubtitle": "Arrastra uno o más elementos, o presiona Ctrl+V para pegar archivos, capturas o texto.",
     "DropActiveTitle": "Suelta para compartir",
@@ -213,6 +213,10 @@
     "AnimationsDesc": "Reproduce transiciones suaves de página, físicas de resorte y efectos de movimiento.",
     "AnimationsEnabled": "Animaciones activadas",
     "AnimationsDisabled": "Animaciones desactivadas",
+    "StatusBarTitle": "Barra de estado",
+    "StatusBarDesc": "Muestra la barra de estado inferior con indicadores rápidos del modo turbo y enlaces activos.",
+    "StatusBarEnabled": "Barra de estado activada",
+    "StatusBarDisabled": "Barra de estado desactivada",
 
     "AboutTagline": "Uso compartido directo de archivos, carpetas y unidades en tu red local de confianza.",
     "AboutDescription": "Clutch combina una interfaz nativa WinUI 3 para Windows con un motor local de transferencias en Rust. Comparte enlaces con cualquier navegador sin JavaScript o envía directamente mediante LocalSend v2.1 — sin servidores en la nube, cuentas ni telemetría.",

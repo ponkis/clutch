@@ -131,6 +131,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(null, fresh.AccentColor);
     AssertEqual("en", fresh.Language);
     AssertEqual(true, fresh.Animations);
+    AssertEqual(true, fresh.ShowStatusBar);
 
     // Older settings.json lacking Theme, AccentMode, Language, Animations
     var migrated = Preferences.Parse("""
@@ -145,6 +146,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual("system", migrated.AccentMode);
     AssertEqual("en", migrated.Language);
     AssertEqual(true, migrated.Animations, "Missing Animations field must default to true");
+    AssertEqual(true, migrated.ShowStatusBar, "Missing ShowStatusBar field must default to true");
     AssertEqual(true, migrated.For(ShareCategory.Folder).LocalSend, "Legacy Smb flag should migrate to LocalSend");
 
     // Invalid theme/color values normalize cleanly
@@ -164,7 +166,8 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
             AccentMode: "custom",
             AccentColor: "#00998c",
             Language: "pt-BR",
-            Animations: false);
+            Animations: false,
+            ShowStatusBar: false);
         saved.Save(tempFile);
         var loaded = Preferences.Read(tempFile);
         AssertEqual("dark", loaded.Theme);
@@ -172,6 +175,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
         AssertEqual("#00998C", loaded.AccentColor);
         AssertEqual("pt-BR", loaded.Language);
         AssertEqual(false, loaded.Animations);
+        AssertEqual(false, loaded.ShowStatusBar);
     }
     finally
     {

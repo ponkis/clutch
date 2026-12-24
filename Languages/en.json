@@ -15,7 +15,7 @@
     "Close": "Close",
     "OpenFolder": "Open folder",
 
-    "HeroShareNearby": "Share nearby",
+    "HeroShareNearby": "Clutch",
     "DropTitle": "Drop files or folders here",
     "DropSubtitle": "Drag one or more items, or press Ctrl+V to paste files, screenshots, or text.",
     "DropActiveTitle": "Drop to share",
@@ -213,6 +213,10 @@
     "AnimationsDesc": "Play smooth page transitions, spring physics, and motion effects.",
     "AnimationsEnabled": "Animations enabled",
     "AnimationsDisabled": "Animations disabled",
+    "StatusBarTitle": "Status bar",
+    "StatusBarDesc": "Show the bottom status bar with quick indicators for Turbo mode and active links.",
+    "StatusBarEnabled": "Status bar enabled",
+    "StatusBarDisabled": "Status bar disabled",
 
     "AboutTagline": "Direct local file, folder, and drive sharing over your trusted network.",
     "AboutDescription": "Clutch pairs a native Windows WinUI 3 interface with a local Rust transfer engine. Share links to any browser without JavaScript or push files directly via LocalSend v2.1 — with zero cloud relays, accounts, or telemetry.",

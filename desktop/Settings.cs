@@ -529,6 +529,18 @@ public sealed partial class MainWindow
                 ApplyAnimationsSetting();
                 Message(on ? Loc.Get("AnimationsEnabled") : Loc.Get("AnimationsDisabled"));
             }));
+
+        // 4. Status bar toggle
+        SettingsCards.Children.Add(ToggleCard(
+            Loc.Get("StatusBarTitle"),
+            Loc.Get("StatusBarDesc"),
+            settings.ShowStatusBar,
+            on =>
+            {
+                SaveSettings(settings with { ShowStatusBar = on });
+                UpdateStatusBar();
+                Message(on ? Loc.Get("StatusBarEnabled") : Loc.Get("StatusBarDisabled"));
+            }));
     }
 
     private Button BuildColorSwatch(RgbColor color, string label, bool isSelected, Action onClick)

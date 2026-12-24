@@ -17,8 +17,6 @@
                     <SolidColorBrush x:Key="DangerIconBrush" Color="#FFFF5959"/>
 
                     <SolidColorBrush x:Key="CautionFillBrush" Color="#1CEAA300"/>
-                    <SolidColorBrush x:Key="CautionFillPointerOverBrush" Color="#30EAA300"/>
-                    <SolidColorBrush x:Key="CautionFillPressedBrush" Color="#44EAA300"/>
                     <SolidColorBrush x:Key="CautionBorderBrush" Color="#4AF5B935"/>
                     <SolidColorBrush x:Key="CautionIconBrush" Color="#FFFFC83D"/>
                 </ResourceDictionary>
@@ -31,8 +29,6 @@
                     <SolidColorBrush x:Key="DangerIconBrush" Color="#FFD13438"/>
 
                     <SolidColorBrush x:Key="CautionFillBrush" Color="#16C48200"/>
-                    <SolidColorBrush x:Key="CautionFillPointerOverBrush" Color="#26C48200"/>
-                    <SolidColorBrush x:Key="CautionFillPressedBrush" Color="#38C48200"/>
                     <SolidColorBrush x:Key="CautionBorderBrush" Color="#48C48200"/>
                     <SolidColorBrush x:Key="CautionIconBrush" Color="#FF9D5D00"/>
                 </ResourceDictionary>
@@ -251,56 +247,6 @@
                                             <VisualState.Setters>
                                                 <Setter Target="ContentPresenter.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/>
                                                 <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <VisualState.Setters>
-                                                <Setter Target="ContentPresenter.Opacity" Value="0.45"/>
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                            </ContentPresenter>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-            <Style x:Key="StatusBarCautionButton" TargetType="Button">
-                <Setter Property="Height" Value="24"/>
-                <Setter Property="MinWidth" Value="28"/>
-                <Setter Property="Padding" Value="6,0"/>
-                <Setter Property="CornerRadius" Value="5"/>
-                <Setter Property="Background" Value="{ThemeResource CautionFillBrush}"/>
-                <Setter Property="BorderBrush" Value="Transparent"/>
-                <Setter Property="Foreground" Value="{ThemeResource CautionIconBrush}"/>
-                <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                <Setter Property="VerticalContentAlignment" Value="Center"/>
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <ContentPresenter x:Name="ContentPresenter"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{TemplateBinding CornerRadius}"
-                                Padding="{TemplateBinding Padding}"
-                                Foreground="{TemplateBinding Foreground}"
-                                Content="{TemplateBinding Content}"
-                                ContentTemplate="{TemplateBinding ContentTemplate}"
-                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal"/>
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource CautionFillPointerOverBrush}"/>
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource CautionFillPressedBrush}"/>
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">

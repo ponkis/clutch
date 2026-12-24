@@ -514,7 +514,9 @@
 
         <!-- Non-interfering floating bottom toast overlay (collapsed when closed so ThemeShadow never ghosts) -->
         <Grid x:Name="NoticeHost" Grid.Row="2" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="24,0,24,12" Canvas.ZIndex="20">
-            <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" CornerRadius="8"/>
+            <Border x:Name="NoticeSurface" CornerRadius="8">
+                <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" CornerRadius="8"/>
+            </Border>
         </Grid>
 
         <!-- Reserved sticky bottom footer bar for primary page actions -->
@@ -563,7 +565,10 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel x:Name="StatusBarLeft" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <Button x:Name="StatusTurboBtn" Click="StatusTurbo_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
-                        <FontIcon x:Name="StatusTurboIcon" Glyph="&#xE945;" FontSize="13" VerticalAlignment="Center"/>
+                        <Path x:Name="StatusTurboIcon" Width="14" Height="14"
+                            Data="M 8.2 1.2 L 2.8 8.0 H 6.8 L 5.8 12.8 L 11.2 6.0 H 7.2 Z"
+                            StrokeThickness="1.25" StrokeLineJoin="Round"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Button>
                 </StackPanel>
                 <StackPanel x:Name="StatusBarRight" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
