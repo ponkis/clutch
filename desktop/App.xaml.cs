@@ -61,7 +61,29 @@ public partial class App : Application
                 Exit();
                 return;
             }
-            window = new MainWindow(prefs);
+
+            // Leave Explorer share activations intact and never run setup from a second instance.
+            Exception? startupUpdateFailure = null;
+            if ((rawArgs.Length == 0 || startInTray)
+                && paths is null
+                && UpdateService.Installed
+                && UpdateService.AutoInstall(prefs)
+                && UpdateService.Current.Pending(out startupUpdateFailure) is { ManualOnly: false } pendingUpdate)
+            {
+                try
+                {
+                    UpdateService.Current.Launch(pendingUpdate, startInTray);
+                    activation.Dispose();
+                    Exit();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    startupUpdateFailure = ex;
+                }
+            }
+
+            window = new MainWindow(prefs, startupUpdateFailure);
             window.Closed += (_, _) => activation.Dispose();
             window.Present(paths, startInTray: startInTray && paths is null);
         }

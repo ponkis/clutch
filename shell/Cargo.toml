@@ -1,6 +1,6 @@
 [package]
 name = "clutch-shell"
-version = "0.1.3"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 description = "Windows 11 File Explorer context menu handler for Clutch"

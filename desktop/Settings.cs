@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -84,10 +83,6 @@ internal sealed class BreadcrumbLink : ContentControl
 
 public sealed partial class MainWindow
 {
-    private const string RepoUrl = "https://github.com/ponkis/clutch";
-    private const string IssuesUrl = "https://github.com/ponkis/clutch/issues/new/choose";
-    private const string LicenseUrl = "https://github.com/ponkis/clutch/blob/main/LICENSE";
-
     private enum SettingsRoute
     {
         Root,
@@ -96,6 +91,7 @@ public sealed partial class MainWindow
         Network,
         Defaults,
         Category,
+        Updates,
         About
     }
 
@@ -103,25 +99,17 @@ public sealed partial class MainWindow
     private ShareCategory settingsCategory = ShareCategory.Folder;
     private Network[] cachedNetworks = [];
 
-    private static string AppVersionString
-    {
-        get
-        {
-            var asm = typeof(MainWindow).Assembly;
-            string? info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (!string.IsNullOrWhiteSpace(info))
-            {
-                int plus = info.IndexOf('+');
-                return plus > 0 ? info[..plus] : info;
-            }
-            var v = asm.GetName().Version;
-            return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.1.0";
-        }
-    }
-
     private Task OpenSettingsRoot()
     {
         settingsRoute = SettingsRoute.Root;
+        RenderSettingsPage(animate: false, back: false);
+        SetPage(SettingsView, back: false);
+        return Task.CompletedTask;
+    }
+
+    private Task OpenSettingsUpdates()
+    {
+        settingsRoute = SettingsRoute.Updates;
         RenderSettingsPage(animate: false, back: false);
         SetPage(SettingsView, back: false);
         return Task.CompletedTask;
@@ -171,6 +159,8 @@ public sealed partial class MainWindow
 
     private void RenderSettingsPage(bool animate, bool back)
     {
+        updatesCardProgressBar = null;
+        updatesCardProgressLabel = null;
         UpdateSettingsHero();
         SettingsCards.Children.Clear();
         switch (settingsRoute)
@@ -196,6 +186,11 @@ public sealed partial class MainWindow
                     Loc.Get("SettingsDefaults"),
                     Loc.Get("SettingsDefaultsDesc"),
                     () => NavigateSettings(SettingsRoute.Defaults)));
+                SettingsCards.Children.Add(NavCard(
+                    "\uE895",
+                    Loc.Get("SettingsUpdates"),
+                    Loc.Get("SettingsUpdatesDesc"),
+                    () => NavigateSettings(SettingsRoute.Updates)));
                 SettingsCards.Children.Add(NavCard(
                     "\uE946",
                     Loc.Get("SettingsAbout"),
@@ -228,6 +223,10 @@ public sealed partial class MainWindow
 
             case SettingsRoute.Category:
                 RenderCategoryDefaults(settingsCategory);
+                break;
+
+            case SettingsRoute.Updates:
+                RenderUpdatesSettings();
                 break;
 
             case SettingsRoute.About:
@@ -826,6 +825,148 @@ public sealed partial class MainWindow
         return btn;
     }
 
+    private void RenderUpdatesSettings()
+    {
+        bool compact = layoutTier.IsCompactWidth;
+
+        // 1. Live Update Status & Manual Action Card
+        string statusTitle;
+        string statusSubtitle;
+        string actionLabel;
+        bool accentAction = false;
+        bool actionEnabled = !checkingUpdates;
+
+        if (backgroundDownloading && downloadingVersion != null)
+        {
+            statusTitle = Loc.Get("DownloadingUpdate");
+            statusSubtitle = $"{AppMetadata.Name} {downloadingVersion}";
+            actionLabel = Loc.Get("Downloading");
+            actionEnabled = false;
+        }
+        else if (readyUpdate is { } staged)
+        {
+            statusTitle = Loc.Get("UpdateReady", staged.Version);
+            bool nextLaunch = UpdateService.Installed && UpdateService.AutoInstall(settings);
+            statusSubtitle = nextLaunch
+                ? Loc.Get("UpdateNextLaunch")
+                : Loc.Get("UpdateReadyManualHint");
+            actionLabel = Loc.Get("InstallUpdate");
+            accentAction = true;
+            actionEnabled = !checkingUpdates;
+        }
+        else if (checkingUpdates)
+        {
+            statusTitle = Loc.Get("Checking");
+            statusSubtitle = Loc.Get("UpdateStatusCurrent", AppMetadata.Version);
+            actionLabel = Loc.Get("Checking");
+            actionEnabled = false;
+        }
+        else
+        {
+            statusTitle = Loc.Get("UpdateStatusCurrent", AppMetadata.Version);
+            statusSubtitle = UpdateService.Installed
+                ? Loc.Get("UpdateModeInstalled")
+                : Loc.Get("UpdateModePortable");
+            actionLabel = Loc.Get("CheckForUpdates");
+        }
+
+        var actionBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources[accentAction ? "Action" : "Choice"],
+            Padding = new Thickness(14, 7, 14, 7),
+            HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = actionEnabled,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                Children =
+                {
+                    new FontIcon { Glyph = readyUpdate != null ? "\uE896" : "\uE895", FontSize = 13.5 },
+                    new TextBlock { Text = actionLabel, FontSize = 13 }
+                }
+            }
+        };
+        actionBtn.Click += async (_, _) => await CheckUpdatesManuallyAsync();
+
+        var statusCardContent = new StackPanel { Spacing = 10 };
+        var headerText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        headerText.Children.Add(new TextBlock { Text = statusTitle, FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        headerText.Children.Add(new TextBlock { Text = statusSubtitle, Style = (Style)Application.Current.Resources["Hint"] });
+
+        if (compact)
+        {
+            statusCardContent.Children.Add(headerText);
+            statusCardContent.Children.Add(actionBtn);
+        }
+        else
+        {
+            var topGrid = new Grid { ColumnSpacing = 16 };
+            topGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            topGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(actionBtn, 1);
+            topGrid.Children.Add(headerText);
+            topGrid.Children.Add(actionBtn);
+            statusCardContent.Children.Add(topGrid);
+        }
+
+        if (backgroundDownloading && downloadingVersion != null)
+        {
+            var bar = new ProgressBar { Minimum = 0, Maximum = 100, IsIndeterminate = downloadTotal <= 0 };
+            var label = new TextBlock { Style = (Style)Application.Current.Resources["Hint"] };
+            updatesCardProgressBar = bar;
+            updatesCardProgressLabel = label;
+            UpdateLiveDownloadProgress();
+            statusCardContent.Children.Add(bar);
+            statusCardContent.Children.Add(label);
+        }
+
+        SettingsCards.Children.Add(new Border
+        {
+            Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            Padding = SettingsCardPadding(),
+            Child = statusCardContent
+        });
+
+        // 2. Cascading automatic update toggles
+        SettingsCards.Children.Add(ToggleCard(
+            Loc.Get("CheckForUpdatesOnStartupTitle"),
+            Loc.Get("CheckForUpdatesOnStartupDesc"),
+            settings.CheckForUpdatesOnStartup,
+            on =>
+            {
+                SaveSettings(settings with { CheckForUpdatesOnStartup = on });
+                ConfigureUpdates();
+                RenderSettingsPage(animate: false, back: false);
+            }));
+
+        bool autoDownloadEnabled = settings.CheckForUpdatesOnStartup;
+        SettingsCards.Children.Add(ToggleCard(
+            Loc.Get("AutoDownloadUpdatesTitle"),
+            Loc.Get("AutoDownloadUpdatesDesc"),
+            settings.AutoDownloadUpdates,
+            on =>
+            {
+                SaveSettings(settings with { AutoDownloadUpdates = on });
+                ConfigureUpdates();
+                RenderSettingsPage(animate: false, back: false);
+            },
+            isEnabled: autoDownloadEnabled));
+
+        bool autoInstallEnabled = settings.CheckForUpdatesOnStartup && settings.AutoDownloadUpdates;
+        SettingsCards.Children.Add(ToggleCard(
+            Loc.Get("InstallUpdatesOnLaunchTitle"),
+            Loc.Get("InstallUpdatesOnLaunchDesc"),
+            settings.InstallUpdatesOnLaunch,
+            on =>
+            {
+                SaveSettings(settings with { InstallUpdatesOnLaunch = on });
+                RenderSettingsPage(animate: false, back: false);
+            },
+            isEnabled: autoInstallEnabled));
+    }
+
     private void RenderAboutSettings()
     {
         bool compact = layoutTier.IsCompactWidth;
@@ -861,7 +1002,7 @@ public sealed partial class MainWindow
             Margin = new Thickness(0, 0, 0, 2),
             Child = new TextBlock
             {
-                Text = $"v{AppVersionString}",
+                Text = $"v{AppMetadata.Version}",
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
@@ -878,16 +1019,53 @@ public sealed partial class MainWindow
             MaxWidth = compact ? 340 : 420
         });
 
-        var heroActions = new StackPanel
+        string updateBtnLabel = backgroundDownloading
+            ? Loc.Get("Downloading")
+            : checkingUpdates
+                ? Loc.Get("Checking")
+                : readyUpdate != null
+                    ? Loc.Get("InstallUpdate")
+                    : Loc.Get("CheckForUpdates");
+        var aboutUpdateBtn = AboutLinkButton(
+            readyUpdate != null ? "\uE896" : "\uE895",
+            updateBtnLabel,
+            async () => await CheckUpdatesManuallyAsync(),
+            accent: readyUpdate != null);
+        aboutUpdateBtn.IsEnabled = !checkingUpdates;
+
+        var githubBtn = AboutLinkButton("\uE774", Loc.Get("AboutGitHub"), () => OpenShellTarget(AppMetadata.RepoUrl));
+        var issuesBtn = AboutLinkButton("\uE939", Loc.Get("AboutReportIssue"), () => OpenShellTarget(AppMetadata.IssuesUrl));
+
+        if (compact)
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 8, 0, 0)
-        };
-        heroActions.Children.Add(AboutLinkButton("\uE774", Loc.Get("AboutGitHub"), () => OpenShellTarget(RepoUrl)));
-        heroActions.Children.Add(AboutLinkButton("\uE939", Loc.Get("AboutReportIssue"), () => OpenShellTarget(IssuesUrl)));
-        hero.Children.Add(heroActions);
+            aboutUpdateBtn.HorizontalAlignment = HorizontalAlignment.Center;
+            aboutUpdateBtn.Margin = new Thickness(0, 8, 0, 0);
+            hero.Children.Add(aboutUpdateBtn);
+            var secondaryActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            secondaryActions.Children.Add(githubBtn);
+            secondaryActions.Children.Add(issuesBtn);
+            hero.Children.Add(secondaryActions);
+        }
+        else
+        {
+            var heroActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            heroActions.Children.Add(aboutUpdateBtn);
+            heroActions.Children.Add(githubBtn);
+            heroActions.Children.Add(issuesBtn);
+            hero.Children.Add(heroActions);
+        }
         SettingsCards.Children.Add(hero);
 
         // 2. Settings & translations folder card (preserved as-is)
@@ -934,7 +1112,7 @@ public sealed partial class MainWindow
         detailsStack.Children.Add(AboutActionRow("\uE72E", Loc.Get("AboutLicense"), () =>
         {
             string licensePath = Path.Combine(AppContext.BaseDirectory, "LICENSE");
-            OpenShellTarget(File.Exists(licensePath) ? licensePath : LicenseUrl);
+            OpenShellTarget(File.Exists(licensePath) ? licensePath : AppMetadata.LicenseUrl);
         }));
         detailsStack.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Style = (Style)Application.Current.Resources["DividerLine"] });
         detailsStack.Children.Add(AboutActionRow("\uE8A5", Loc.Get("AboutThirdPartyNotices"), () =>
@@ -1069,11 +1247,11 @@ public sealed partial class MainWindow
         return btn;
     }
 
-    private Button AboutLinkButton(string glyph, string label, Action onClick)
+    private Button AboutLinkButton(string glyph, string label, Action onClick, bool accent = false)
     {
         var btn = new Button
         {
-            Style = (Style)Application.Current.Resources["Choice"],
+            Style = (Style)Application.Current.Resources[accent ? "Action" : "Choice"],
             Padding = new Thickness(14, 6, 14, 6),
             Content = new StackPanel
             {
@@ -1123,6 +1301,9 @@ public sealed partial class MainWindow
             case SettingsRoute.Category:
                 crumbs.Add((Loc.Get("SettingsDefaults"), () => NavigateSettings(SettingsRoute.Defaults, back: true)));
                 crumbs.Add((ShareCategories.Title(settingsCategory), null));
+                break;
+            case SettingsRoute.Updates:
+                crumbs.Add((Loc.Get("SettingsUpdates"), null));
                 break;
             case SettingsRoute.About:
                 crumbs.Add((Loc.Get("SettingsAbout"), null));
@@ -1294,13 +1475,13 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private Border ToggleCard(string title, string description, bool initial, Action<bool> onChanged) =>
-        AsyncToggleCard(title, description, initial, on => { onChanged(on); return Task.CompletedTask; });
+    private Border ToggleCard(string title, string description, bool initial, Action<bool> onChanged, bool isEnabled = true) =>
+        AsyncToggleCard(title, description, initial, on => { onChanged(on); return Task.CompletedTask; }, isEnabled);
 
-    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task> onChanged) =>
-        AsyncToggleCard(title, description, initial, async on => { await onChanged(on); return true; });
+    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task> onChanged, bool isEnabled = true) =>
+        AsyncToggleCard(title, description, initial, async on => { await onChanged(on); return true; }, isEnabled);
 
-    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task<bool>> onChanged)
+    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task<bool>> onChanged, bool isEnabled = true)
     {
         var state = new TextBlock
         {
@@ -1312,6 +1493,7 @@ public sealed partial class MainWindow
         var toggle = new ToggleSwitch
         {
             IsOn = initial,
+            IsEnabled = isEnabled,
             OnContent = "",
             OffContent = "",
             MinWidth = 0,
@@ -1345,13 +1527,16 @@ public sealed partial class MainWindow
             }
             finally
             {
-                toggle.IsEnabled = true;
+                toggle.IsEnabled = isEnabled;
             }
         };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(state);
         right.Children.Add(toggle);
-        return ControlCard(title, description, right);
+        var card = ControlCard(title, description, right);
+        if (!isEnabled)
+            card.Opacity = 0.55;
+        return card;
     }
 
     private Border ControlCard(string title, string description, FrameworkElement control, bool stackInCompact = false)

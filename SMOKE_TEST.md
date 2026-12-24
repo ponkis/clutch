@@ -101,7 +101,18 @@ Confirm all commands exit with code 0 and produce:
   - Click the tray icon (or relaunch `Clutch.exe` / share from Explorer) and confirm Clutch restores to the foreground and removes the tray icon.
   - Launch `Clutch.exe --startup` (with **Close to system tray** both Off and On) and confirm Clutch starts directly in the system tray without flashing a window or taskbar entry, supports the tray menu immediately, and surfaces cleanly when clicked in the tray, relaunched, or invoked via Explorer.
 
+## Updates and auto-updates
+
+- Open **Settings → Updates** and verify the current version card and three cascading toggles (**Check for updates automatically**, **Download updates in the background**, **Install updates on next launch**) default to **On**, and disabling a parent toggle disables its dependent child toggles.
+- Click **Check for updates** (also verify the button in **Settings → About**):
+  - When up to date, confirm the **No updates found** dialog reports the running version cleanly.
+  - When a newer GitHub Release exists, confirm the prompt warns about closing Clutch (and mentions active links if any are live), shows live download progress with a working **Cancel** button, and offers **Retry** on interrupted downloads.
+- Verify background updates trigger native Windows desktop notifications (update available, live download progress, update ready with **Install update** action, and deduplicated offline/error alerts) and that the bottom status bar and tray context menu surface a staged update when ready.
+- On an Inno-installed Release copy with a staged update and all three auto-update toggles enabled:
+  - Relaunch `Clutch.exe` (and separately `Clutch.exe --startup`) and confirm the verified setup runs silently (`/VERYSILENT /NORESTART /CLUTCHRESTART=app|tray`), restarts Clutch cleanly in the expected mode (window vs. system tray), and shows the **Update installed** dialog with a **What's new?** GitHub compare link when opened.
+  - Verify portable ZIP copies and Debug builds never run silent auto-install on launch.
+
 ## Installer verification
 
 - Run `Clutch-<version>-win-x64-setup.exe` on a clean folder (per-user install without admin elevation, and optionally all-users).
-- Confirm Start Menu shortcut launches Clutch cleanly, all 5 languages are present under `Languages\`, and **Uninstall** removes the application cleanly without leaving stale `Clutch.Share` Explorer context menu keys.
+- Confirm Start Menu shortcut launches Clutch cleanly, all 5 languages are present under `Languages\`, and **Uninstall** removes the application cleanly without leaving stale `Clutch.Share` Explorer context menu keys or `AppUserModelId\ponkis.Clutch` registry entries.

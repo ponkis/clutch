@@ -8,7 +8,8 @@ internal enum TrayMenuCommand : uint
     Open = 1,
     ToggleTurbo = 2,
     Settings = 3,
-    Exit = 4
+    Exit = 4,
+    InstallUpdate = 5
 }
 
 /// <summary>
@@ -138,7 +139,12 @@ internal sealed class TrayMenu : IDisposable
         catch (DllNotFoundException) { }
     }
 
-    public TrayMenuCommand Show(int anchorX, int anchorY, string? themePreference, bool turboEnabled)
+    public TrayMenuCommand Show(
+        int anchorX,
+        int anchorY,
+        string? themePreference,
+        bool turboEnabled,
+        string? readyUpdateVersion = null)
     {
         if (disposed) return TrayMenuCommand.None;
 
@@ -169,6 +175,16 @@ internal sealed class TrayMenu : IDisposable
                 MFS_ENABLED | MFS_DEFAULT,
                 iconBitmap);
             InsertSeparator(hMenu, pos++);
+            if (!string.IsNullOrWhiteSpace(readyUpdateVersion))
+            {
+                InsertItem(
+                    hMenu,
+                    pos++,
+                    TrayMenuCommand.InstallUpdate,
+                    Loc.Get("TrayInstallUpdate", readyUpdateVersion),
+                    MFS_ENABLED);
+                InsertSeparator(hMenu, pos++);
+            }
             InsertItem(
                 hMenu,
                 pos++,

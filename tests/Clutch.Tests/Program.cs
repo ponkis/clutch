@@ -1,3 +1,7 @@
+using System.ComponentModel;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Clutch;
 
@@ -136,8 +140,11 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(null, fresh.WindowHeight);
     AssertEqual(null, fresh.DeviceName);
     AssertEqual(false, fresh.CloseToTray, "CloseToTray must default to false");
+    AssertEqual(true, fresh.CheckForUpdatesOnStartup, "CheckForUpdatesOnStartup must default to true");
+    AssertEqual(true, fresh.AutoDownloadUpdates, "AutoDownloadUpdates must default to true");
+    AssertEqual(true, fresh.InstallUpdatesOnLaunch, "InstallUpdatesOnLaunch must default to true");
 
-    // Older settings.json lacking Theme, AccentMode, Language, Animations
+    // Older settings.json lacking Theme, AccentMode, Language, Animations, update flags
     var migrated = Preferences.Parse("""
         {
           "Turbo": true,
@@ -153,6 +160,9 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(true, migrated.ShowStatusBar, "Missing ShowStatusBar field must default to true");
     AssertEqual(null, migrated.DeviceName, "Missing DeviceName field must default to null");
     AssertEqual(false, migrated.CloseToTray, "Missing CloseToTray field must default to false");
+    AssertEqual(true, migrated.CheckForUpdatesOnStartup, "Missing CheckForUpdatesOnStartup must default to true");
+    AssertEqual(true, migrated.AutoDownloadUpdates, "Missing AutoDownloadUpdates must default to true");
+    AssertEqual(true, migrated.InstallUpdatesOnLaunch, "Missing InstallUpdatesOnLaunch must default to true");
     AssertEqual(true, migrated.For(ShareCategory.Folder).LocalSend, "Legacy Smb flag should migrate to LocalSend");
 
     // Invalid theme/color/window-size/device-name values normalize cleanly
@@ -195,7 +205,10 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
             WindowWidth: 740,
             WindowHeight: 780,
             DeviceName: "  Studio PC  ",
-            CloseToTray: true);
+            CloseToTray: true,
+            CheckForUpdatesOnStartup: false,
+            AutoDownloadUpdates: false,
+            InstallUpdatesOnLaunch: false);
         saved.Save(tempFile);
         var loaded = Preferences.Read(tempFile);
         AssertEqual("dark", loaded.Theme);
@@ -208,6 +221,9 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
         AssertEqual(780, loaded.WindowHeight);
         AssertEqual("Studio PC", loaded.DeviceName);
         AssertEqual(true, loaded.CloseToTray);
+        AssertEqual(false, loaded.CheckForUpdatesOnStartup);
+        AssertEqual(false, loaded.AutoDownloadUpdates);
+        AssertEqual(false, loaded.InstallUpdatesOnLaunch);
     }
     finally
     {
@@ -461,5 +477,212 @@ Test("TrayPolicy close actions and tooltip formatting", () =>
     Assert(!TrayPolicy.PremultiplyBgra(allZeroAlpha), "All-zero alpha buffer should signal fallback");
 });
 
+Test("GitHubReleaseLinks builds safe compare URIs and rejects invalid or dev versions", () =>
+{
+    var stableCompare = GitHubReleaseLinks.CreateCompareUri(" v0.1.2 ", "0.1.3");
+    Assert(stableCompare != null);
+    AssertEqual("https://github.com/ponkis/clutch/compare/v0.1.2...v0.1.3", stableCompare!.AbsoluteUri);
+
+    var prereleaseCompare = GitHubReleaseLinks.CreateCompareUri("0.2.0-beta.2", "v0.2.0-beta.10");
+    Assert(prereleaseCompare != null);
+    AssertEqual("https://github.com/ponkis/clutch/compare/v0.2.0-beta.2...v0.2.0-beta.10", prereleaseCompare!.AbsoluteUri);
+
+    var promotionCompare = GitHubReleaseLinks.CreateCompareUri("0.2.0-rc.1", "0.2.0");
+    Assert(promotionCompare != null);
+    AssertEqual("https://github.com/ponkis/clutch/compare/v0.2.0-rc.1...v0.2.0", promotionCompare!.AbsoluteUri);
+
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3-dev", "0.1.4"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3", "0.1.4-dev"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3", "not a version"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3", "0.1.3/../../main"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("v0.1.3", "0.1.3"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.4", "0.1.3"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.2.0", "0.2.0-rc.1"));
+});
+
+Test("UpdateFailure classifies update stages and keeps valid localization keys", () =>
+{
+    void VerifyKeys(UpdateFailure failure)
+    {
+        Assert(Loc.EnglishStrings.ContainsKey(failure.TitleKey), $"Missing TitleKey: {failure.TitleKey}");
+        Assert(Loc.EnglishStrings.ContainsKey(failure.DetailKey), $"Missing DetailKey: {failure.DetailKey}");
+    }
+
+    var offline = UpdateFailure.Describe(UpdateStage.Check, new HttpRequestException("private URL"));
+    AssertEqual("UpdateCheckFailed", offline.TitleKey);
+    AssertEqual("UpdateCheckConnection", offline.DetailKey);
+    Assert(offline.Warning);
+    VerifyKeys(offline);
+
+    var httpErr = UpdateFailure.Describe(UpdateStage.Check, new HttpRequestException("503", null, HttpStatusCode.ServiceUnavailable));
+    AssertEqual("UpdateTryLater", httpErr.DetailKey);
+    Assert(httpErr.Warning);
+    VerifyKeys(httpErr);
+
+    var timeout = UpdateFailure.Describe(UpdateStage.Download, new TaskCanceledException());
+    AssertEqual("UpdateDownloadFailed", timeout.TitleKey);
+    AssertEqual("UpdateTimeout", timeout.DetailKey);
+    Assert(timeout.Warning);
+    VerifyKeys(timeout);
+
+    var diskFull = UpdateFailure.Describe(UpdateStage.Download, new IOException("no space", unchecked((int)0x80070070)));
+    AssertEqual("UpdateDiskFull", diskFull.DetailKey);
+    VerifyKeys(diskFull);
+
+    var accessDenied = UpdateFailure.Describe(UpdateStage.Download, new UnauthorizedAccessException());
+    AssertEqual("UpdateAccessDenied", accessDenied.DetailKey);
+    VerifyKeys(accessDenied);
+
+    var badRelease = UpdateFailure.Describe(UpdateStage.Check, new JsonException());
+    AssertEqual("UpdateInvalidRelease", badRelease.DetailKey);
+    VerifyKeys(badRelease);
+
+    var tampered = UpdateFailure.Describe(UpdateStage.Install, new InvalidDataException());
+    AssertEqual("UpdateRejected", tampered.TitleKey);
+    Assert(!tampered.Warning);
+    VerifyKeys(tampered);
+
+    var uacCanceled = UpdateFailure.Describe(UpdateStage.Install, new Win32Exception(1223));
+    AssertEqual("UpdatePostponed", uacCanceled.TitleKey);
+    AssertEqual("InstallFromUpdates", uacCanceled.DetailKey);
+    Assert(uacCanceled.Warning);
+    VerifyKeys(uacCanceled);
+
+    var genericInstall = UpdateFailure.Describe(UpdateStage.Install, new IOException());
+    AssertEqual("UpdateInstallFailed", genericInstall.TitleKey);
+    VerifyKeys(genericInstall);
+});
+
+Test("UpdateService validates releases, DPAPI staging, SHA-256 verification, and auto-install rules", () =>
+{
+    static void AssertThrows<TException>(Action action) where TException : Exception
+    {
+        try { action(); }
+        catch (TException) { return; }
+        throw new InvalidOperationException($"Expected {typeof(TException).Name} to be thrown.");
+    }
+
+    var defaultPrefs = new Preferences().Normalized();
+    Assert(UpdateService.AutoInstall(defaultPrefs));
+    Assert(!UpdateService.AutoInstall(defaultPrefs with { CheckForUpdatesOnStartup = false }));
+    Assert(!UpdateService.AutoInstall(defaultPrefs with { AutoDownloadUpdates = false }));
+    Assert(!UpdateService.AutoInstall(defaultPrefs with { InstallUpdatesOnLaunch = false }));
+
+    AssertEqual("/VERYSILENT /NORESTART /CLUTCHRESTART=tray", UpdateService.InstallerArguments(installed: true, tray: true));
+    AssertEqual("/VERYSILENT /NORESTART /CLUTCHRESTART=app", UpdateService.InstallerArguments(installed: true, tray: false));
+    AssertEqual("", UpdateService.InstallerArguments(installed: false, tray: true));
+
+    Assert(!UpdateService.IsNewerRelease("v0.1.3", "0.1.3"));
+    Assert(UpdateService.IsNewerRelease("v0.1.3", "0.1.3-dev"));
+    Assert(UpdateService.IsNewerRelease("v0.2.0", "0.1.3"));
+    Assert(!UpdateService.IsNewerRelease("v0.1.2", "0.1.3"));
+
+    string tempDir = Path.Combine(Path.GetTempPath(), $"clutch-update-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        // Installed detection requires non-dev build + both Inno uninstaller files
+        string fakeAppDir = Path.Combine(tempDir, "app");
+        Directory.CreateDirectory(fakeAppDir);
+        Assert(!UpdateService.IsInstalled(isDevelopment: false, fakeAppDir));
+        File.WriteAllBytes(Path.Combine(fakeAppDir, "unins000.dat"), [1]);
+        File.WriteAllBytes(Path.Combine(fakeAppDir, "unins000.exe"), [1]);
+        Assert(UpdateService.IsInstalled(isDevelopment: false, fakeAppDir));
+        Assert(!UpdateService.IsInstalled(isDevelopment: true, fakeAppDir));
+
+        // Version transition tracking
+        string verPath = Path.Combine(tempDir, "last-version");
+        AssertEqual(null, UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.3"));
+        AssertEqual(null, UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.3"));
+        AssertEqual("0.1.3", UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.4"));
+        AssertEqual(null, UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.4"));
+
+        // Release parsing, URL pinning, digest validation, staging, and tamper detection
+        string stageDir = Path.Combine(tempDir, "updates");
+        var service = new UpdateService(stageDir);
+        byte[] payload = [1, 2, 3, 4, 5];
+        string hash = Convert.ToHexString(SHA256.HashData(payload));
+        const string assetName = "Clutch-99.0.0-win-x64-setup.exe";
+        const string assetUrl = "https://github.com/ponkis/clutch/releases/download/v99.0.0/" + assetName;
+
+        UpdateRelease Parse(string link, string digest) => UpdateService.ParseRelease(
+            JsonSerializer.SerializeToElement(new
+            {
+                tag_name = "v99.0.0",
+                assets = new[] { new { name = assetName, browser_download_url = link, size = payload.Length, digest } }
+            }),
+            currentVersion: "0.1.3")!;
+
+        AssertThrows<InvalidDataException>(() => Parse("https://example.test/" + assetName, "sha256:" + hash));
+        AssertThrows<InvalidDataException>(() => Parse(assetUrl, ""));
+        AssertThrows<InvalidDataException>(() => Parse(assetUrl, "sha256:nothex"));
+
+        var update = Parse(assetUrl, "sha256:" + hash);
+        AssertEqual("99.0.0", update.Version);
+
+        using var okClient = new HttpClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(payload)
+        }));
+
+        // Cancellation cleans up partial file
+        using var cancel = new CancellationTokenSource();
+        AssertThrows<OperationCanceledException>(() => service.StageAsync(
+            okClient, update, (_, _) => cancel.Cancel(), cancel.Token).GetAwaiter().GetResult());
+        Assert(!Directory.Exists(stageDir) || !Directory.EnumerateFiles(stageDir).Any());
+
+        // Digest mismatch rejects download and cleans up
+        AssertThrows<InvalidDataException>(() => service.StageAsync(
+            okClient, update with { Sha256 = new string('0', 64) }, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult());
+        Assert(!Directory.EnumerateFiles(stageDir).Any());
+
+        // Interrupted download throws IOException and cleans up .partial
+        using var shortClient = new HttpClient(new StubHttpHandler(_ =>
+        {
+            var msg = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2]) };
+            msg.Content.Headers.ContentLength = payload.Length;
+            return msg;
+        }));
+        AssertThrows<IOException>(() => service.StageAsync(
+            shortClient, update, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult());
+        Assert(!File.Exists(Path.Combine(stageDir, "ClutchSetup.partial")));
+
+        // Successful stage persists across restart via DPAPI manifest
+        service.StageAsync(okClient, update, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
+        var restarted = new UpdateService(stageDir);
+        AssertEqual(update, restarted.Pending(currentVersion: "0.1.3"));
+
+        // Truncated staged installer fails Pending() and discards artifacts
+        File.WriteAllBytes(Path.Combine(stageDir, "ClutchSetup.exe"), [1]);
+        AssertEqual(null, restarted.Pending(out var pendingFailure, currentVersion: "0.1.3"));
+        Assert(pendingFailure is InvalidDataException);
+        AssertEqual(null, restarted.Pending(out pendingFailure, currentVersion: "0.1.3"));
+        AssertEqual(null, pendingFailure);
+
+        // Same-size tampered installer fails Launch() hash check and discards artifacts
+        service.StageAsync(okClient, update, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
+        File.WriteAllBytes(Path.Combine(stageDir, "ClutchSetup.exe"), [9, 8, 7, 6, 5]);
+        AssertThrows<InvalidDataException>(() => restarted.Launch(update, tray: true, installedOverride: true));
+        AssertEqual(null, restarted.Pending(currentVersion: "0.1.3"));
+
+        // Failure message helpers
+        AssertEqual(Loc.Get("TheDownloadTimedOut"), UpdateService.DescribeUpdateDownloadFailure(new TaskCanceledException()));
+        AssertEqual(
+            "connection reset by peer",
+            UpdateService.DescribeUpdateDownloadFailure(
+                new HttpRequestException("Request failed.", new IOException("connection reset by peer"))));
+    }
+    finally
+    {
+        if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+    }
+});
+
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(respond(request));
+}

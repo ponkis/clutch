@@ -46,10 +46,11 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#MyPublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyPublishDir}\*"; DestDir: "{app}"; Excludes: "clutch_shell.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyPublishDir}\clutch_shell.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "ponkis.Clutch"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [UninstallDelete]
@@ -61,6 +62,20 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\Clutch.Share"; Flags: dont
 Root: HKCU; Subkey: "Software\Classes\Drive\shell\Clutch.Share"; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Clutch"; Flags: dontcreatekey uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueName: "Clutch"; Flags: dontcreatekey uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\ponkis.Clutch"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: RestartApp
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--startup"; Flags: nowait runasoriginaluser; Check: RestartInTray
+
+[Code]
+function RestartApp: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:CLUTCHRESTART|}') = 'app');
+end;
+
+function RestartInTray: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:CLUTCHRESTART|}') = 'tray');
+end;

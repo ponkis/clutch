@@ -238,11 +238,12 @@ public sealed partial class MainWindow : Window
     [DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint hwnd, uint msg, nuint wParam, nint lParam);
 
-    internal MainWindow(Preferences? initialPreferences = null)
+    internal MainWindow(Preferences? initialPreferences = null, Exception? startupUpdateFailure = null)
     {
         settings = (initialPreferences ?? Preferences.Read()).Normalized();
         sessionDeviceName = settings.DeviceName;
         host.ConfigureDeviceName(settings.DeviceName);
+        InitializeUpdates(startupUpdateFailure);
         if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var bootRgb))
             WriteAccentOverridesToDictionary(Application.Current.Resources, AccentPalette.ComputeRamp(bootRgb));
         InitializeComponent();
@@ -310,6 +311,8 @@ public sealed partial class MainWindow : Window
         {
             UpdateResponsiveLayout(force: true);
             ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+            StartUpdateServicesIfNeeded();
+            _ = ShowUpdatedSuccessfullyIfNeededAsync();
         };
         Root.SizeChanged += (_, _) => UpdateResponsiveLayout();
         Root.ActualThemeChanged += (_, _) =>
@@ -396,6 +399,8 @@ public sealed partial class MainWindow : Window
         {
             windowClosed = true;
             hiddenInTray = false;
+            StopUpdates();
+            notifications.Dispose();
             trayRetryTimer.Stop();
             trayMenu.Dispose();
             trayIcon.Dispose();
@@ -437,6 +442,8 @@ public sealed partial class MainWindow : Window
             {
                 exiting = true;
                 hiddenInTray = false;
+                StopUpdates();
+                notifications.Dispose();
                 trayRetryTimer.Stop();
                 trayMenu.Dispose();
                 trayIcon.Dispose();
@@ -1494,6 +1501,7 @@ public sealed partial class MainWindow : Window
         if (startInTray && (paths == null || paths.Length == 0))
         {
             HideToTray(startupLaunch: true);
+            StartUpdateServicesIfNeeded();
             if (asking || busy) return;
             await Run(ShowHome);
             return;
@@ -1516,6 +1524,8 @@ public sealed partial class MainWindow : Window
             UpdateResponsiveLayout(force: true);
             ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
         }
+        StartUpdateServicesIfNeeded();
+        _ = ShowUpdatedSuccessfullyIfNeededAsync();
         if (asking || busy) return;
         if (paths == null || paths.Length == 0) await Run(ShowHome);
         else await Run(() => Configure(paths, fromExplorer: true));
@@ -1563,6 +1573,7 @@ public sealed partial class MainWindow : Window
             UpdateResponsiveLayout(force: true);
             ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
         }
+        _ = ShowUpdatedSuccessfullyIfNeededAsync();
     }
 
     private void ShowTrayMenu(int anchorX, int anchorY)
@@ -1572,7 +1583,7 @@ public sealed partial class MainWindow : Window
         TrayMenuCommand command;
         try
         {
-            command = trayMenu.Show(anchorX, anchorY, settings.Theme, settings.Turbo);
+            command = trayMenu.Show(anchorX, anchorY, settings.Theme, settings.Turbo, readyUpdate?.Version);
         }
         finally
         {
@@ -1586,6 +1597,9 @@ public sealed partial class MainWindow : Window
                 break;
             case TrayMenuCommand.ToggleTurbo:
                 _ = HandleTrayTurboToggleAsync();
+                break;
+            case TrayMenuCommand.InstallUpdate:
+                _ = HandleTrayInstallUpdateAsync();
                 break;
             case TrayMenuCommand.Settings:
                 _ = HandleTrayOpenSettingsAsync();
@@ -2050,6 +2064,7 @@ public sealed partial class MainWindow : Window
         string linksTip = live.Length == 0 ? Loc.Get("NoActiveLinks") : Loc.Get("ActiveLinksCount", live.Length);
         ToolTipService.SetToolTip(StatusLinksBtn, linksTip);
         AutomationProperties.SetName(StatusLinksBtn, linksTip);
+        UpdateStatusBarUpdateIndicator();
     }
 
     private static Canvas CreateCautionIcon(bool isLight)
