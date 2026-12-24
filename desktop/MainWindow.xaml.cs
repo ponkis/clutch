@@ -199,6 +199,7 @@ public sealed partial class MainWindow : Window
     private readonly nint hwnd;
     private readonly SubclassProc subclassDelegate;
     private readonly TrayIcon trayIcon;
+    private readonly TrayMenu trayMenu;
     private Preferences settings;
     private Share[] live = [];
     private Share? selected;
@@ -212,7 +213,7 @@ public sealed partial class MainWindow : Window
     private WindowRestoreSnapshot? maximizeRestore;
     private ResponsiveLayoutTier layoutTier = new(WidthTier.Medium, HeightTier.Medium);
     private bool layoutApplied, applyingWindowBounds, windowSizeDirty, pendingStartupActivation, hiddenInTray, maximizePending, handlingNativeMaximize, windowClosed;
-    private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance;
+    private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance, showingTrayMenu, trayDialogActive, trayDialogRestoreRequested;
 
     private bool AnimationsEnabled => settings.Animations;
 
@@ -250,10 +251,13 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleStrip);
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico");
         AppWindow.SetIcon(iconPath);
+        trayMenu = new TrayMenu(hwnd, iconPath);
+        TrayMenu.ApplyNativeTheme(hwnd, settings.Theme);
         trayIcon = new TrayIcon(
             hwnd,
             iconPath,
-            onActivate: () => DispatcherQueue.TryEnqueue(RestoreFromTray));
+            onActivate: () => DispatcherQueue.TryEnqueue(RestoreFromTray),
+            onContextMenu: (x, y) => DispatcherQueue.TryEnqueue(() => ShowTrayMenu(x, y)));
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), false);
 
         // Enable bounded resizing along with minimize and maximize buttons;
@@ -393,6 +397,7 @@ public sealed partial class MainWindow : Window
             windowClosed = true;
             hiddenInTray = false;
             trayRetryTimer.Stop();
+            trayMenu.Dispose();
             trayIcon.Dispose();
             saveWindowSizeTimer.Stop();
             FlushWindowSizePreference(silent: true);
@@ -433,6 +438,7 @@ public sealed partial class MainWindow : Window
                 exiting = true;
                 hiddenInTray = false;
                 trayRetryTimer.Stop();
+                trayMenu.Dispose();
                 trayIcon.Dispose();
                 FlushWindowSizePreference(silent: true);
             }
@@ -901,6 +907,7 @@ public sealed partial class MainWindow : Window
             ElementTheme targetTheme = ResolveRequestedTheme();
             bool isLight = ResolveIsLightTheme();
             ApplyTitleBarColors(isLight);
+            TrayMenu.ApplyNativeTheme(hwnd, settings.Theme);
 
             AccentRamp ramp;
             if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var customRgb))
@@ -1493,6 +1500,8 @@ public sealed partial class MainWindow : Window
         }
 
         bool needsFirstActivationRefresh = pendingStartupActivation;
+        if (trayDialogActive)
+            trayDialogRestoreRequested = true;
         trayRetryTimer.Stop();
         trayIcon.Hide();
         hiddenInTray = false;
@@ -1554,6 +1563,188 @@ public sealed partial class MainWindow : Window
             UpdateResponsiveLayout(force: true);
             ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
         }
+    }
+
+    private void ShowTrayMenu(int anchorX, int anchorY)
+    {
+        if (windowClosed || exiting || !hiddenInTray || showingTrayMenu) return;
+        showingTrayMenu = true;
+        TrayMenuCommand command;
+        try
+        {
+            command = trayMenu.Show(anchorX, anchorY, settings.Theme, settings.Turbo);
+        }
+        finally
+        {
+            showingTrayMenu = false;
+        }
+
+        switch (command)
+        {
+            case TrayMenuCommand.Open:
+                RestoreFromTray();
+                break;
+            case TrayMenuCommand.ToggleTurbo:
+                _ = HandleTrayTurboToggleAsync();
+                break;
+            case TrayMenuCommand.Settings:
+                _ = HandleTrayOpenSettingsAsync();
+                break;
+            case TrayMenuCommand.Exit:
+                _ = HandleTrayExitAsync();
+                break;
+        }
+    }
+
+    private async Task HandleTrayOpenSettingsAsync()
+    {
+        if (windowClosed || exiting) return;
+        RestoreFromTray();
+        if (asking) return;
+        await Run(OpenSettingsRoot);
+    }
+
+    private async Task HandleTrayTurboToggleAsync()
+    {
+        if (windowClosed || exiting || asking || busy) return;
+        bool enable = !settings.Turbo;
+        if (!enable)
+        {
+            await SetTurboEnabledAsync(false);
+            return;
+        }
+
+        await RunTrayWindowDialogAsync(async () =>
+        {
+            await SetTurboEnabledAsync(true);
+            return false;
+        });
+    }
+
+    private async Task HandleTrayExitAsync()
+    {
+        if (windowClosed || exiting || asking) return;
+        await RunTrayWindowDialogAsync(async () =>
+        {
+            var prompt = TrayPolicy.ResolveExitPrompt(live.Length);
+            string body = prompt.Kind switch
+            {
+                TrayExitPromptKind.ActiveOne => Loc.Get("TrayExitConfirmActiveOne"),
+                TrayExitPromptKind.ActiveMany => Loc.Get("TrayExitConfirmActiveMany", prompt.ActiveLinkCount),
+                _ => Loc.Get("TrayExitConfirmBody")
+            };
+
+            bool confirmed;
+            if (prompt.HasActiveLinks)
+            {
+                confirmed = await ConfirmWarningAsync(
+                    Loc.Get("TrayExitConfirmTitle"),
+                    body,
+                    Loc.Get("StopAndExit"),
+                    defaultButton: ContentDialogButton.Close);
+            }
+            else
+            {
+                if (asking) return false;
+                asking = true;
+                try
+                {
+                    var dialog = CreateDialog(
+                        Loc.Get("TrayExitConfirmTitle"),
+                        body,
+                        Loc.Get("Exit"),
+                        Loc.Get("Cancel"),
+                        defaultButton: ContentDialogButton.Primary);
+                    confirmed = await dialog.ShowAsync() == ContentDialogResult.Primary;
+                }
+                finally
+                {
+                    asking = false;
+                }
+            }
+
+            if (confirmed && !windowClosed && !exiting)
+            {
+                exiting = true;
+                trayIcon.Hide();
+                DispatcherQueue.TryEnqueue(Close);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /// <summary>
+    /// Temporarily surfaces Clutch's main window to display a native ContentDialog
+    /// triggered from the system tray, then returns to the tray unless the action
+    /// requested exit or Clutch was explicitly restored in the meantime.
+    /// </summary>
+    private async Task RunTrayWindowDialogAsync(Func<Task<bool>> showDialogAndReturnStayOpenOrExit)
+    {
+        bool wasHiddenInTray = hiddenInTray;
+        bool keepOpen = false;
+        bool stayOrExit = false;
+
+        if (wasHiddenInTray)
+        {
+            trayDialogActive = true;
+            trayDialogRestoreRequested = false;
+            RestoreFromTray();
+            if (!await EnsureRootLoadedAsync())
+            {
+                trayDialogActive = false;
+                trayDialogRestoreRequested = false;
+                return;
+            }
+        }
+
+        try
+        {
+            stayOrExit = await showDialogAndReturnStayOpenOrExit();
+        }
+        finally
+        {
+            keepOpen = trayDialogRestoreRequested;
+            trayDialogActive = false;
+            trayDialogRestoreRequested = false;
+        }
+
+        if (wasHiddenInTray && !stayOrExit && !keepOpen && !exiting && !windowClosed)
+            HideToTray();
+    }
+
+    private Task<bool> EnsureRootLoadedAsync()
+    {
+        if (windowClosed || exiting)
+            return Task.FromResult(false);
+        if (Root.IsLoaded && Root.XamlRoot != null)
+            return Task.FromResult(true);
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Cleanup()
+        {
+            Root.Loaded -= OnLoaded;
+            Closed -= OnClosed;
+        }
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            Cleanup();
+            tcs.TrySetResult(!windowClosed && !exiting && Root.XamlRoot != null);
+        }
+        void OnClosed(object sender, WindowEventArgs e)
+        {
+            Cleanup();
+            tcs.TrySetResult(false);
+        }
+
+        Root.Loaded += OnLoaded;
+        Closed += OnClosed;
+        if (Root.IsLoaded && Root.XamlRoot != null)
+        {
+            Cleanup();
+            return Task.FromResult(true);
+        }
+        return tcs.Task;
     }
 
     private async Task Run(Func<Task> operation)
@@ -1861,6 +2052,59 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(StatusLinksBtn, linksTip);
     }
 
+    private static Canvas CreateCautionIcon(bool isLight)
+    {
+        Color cautionColor = isLight
+            ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
+            : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
+        Color cautionTint = isLight
+            ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
+            : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
+        var cautionBrush = new SolidColorBrush(cautionColor);
+
+        var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
+        triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
+        triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
+        triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
+        triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
+        triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
+        var triangleGeo = new PathGeometry();
+        triangleGeo.Figures.Add(triangleFigure);
+
+        var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
+        bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
+        var bangGeo = new PathGeometry();
+        bangGeo.Figures.Add(bangFigure);
+
+        var warnCanvas = new Canvas { Width = 24, Height = 22 };
+        warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = triangleGeo,
+            Fill = new SolidColorBrush(cautionTint),
+            Stroke = cautionBrush,
+            StrokeThickness = 1.5,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+        warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = bangGeo,
+            Stroke = cautionBrush,
+            StrokeThickness = 1.8,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+        var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 2.1,
+            Height = 2.1,
+            Fill = cautionBrush
+        };
+        Canvas.SetLeft(warnDot, 10.95);
+        Canvas.SetTop(warnDot, 16.0);
+        warnCanvas.Children.Add(warnDot);
+        return warnCanvas;
+    }
+
     private async Task<bool> ConfirmWarningAsync(
         string title,
         string bodyText,
@@ -1871,61 +2115,12 @@ public sealed partial class MainWindow : Window
         asking = true;
         try
         {
-            Color cautionColor = isLightTheme
-                ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
-                : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
-            Color cautionTint = isLightTheme
-                ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
-                : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
-            var cautionBrush = new SolidColorBrush(cautionColor);
-
-            var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
-            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
-            triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
-            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
-            triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
-            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
-            var triangleGeo = new PathGeometry();
-            triangleGeo.Figures.Add(triangleFigure);
-
-            var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
-            bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
-            var bangGeo = new PathGeometry();
-            bangGeo.Figures.Add(bangFigure);
-
-            var warnCanvas = new Canvas { Width = 24, Height = 22 };
-            warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = triangleGeo,
-                Fill = new SolidColorBrush(cautionTint),
-                Stroke = cautionBrush,
-                StrokeThickness = 1.5,
-                StrokeLineJoin = PenLineJoin.Round
-            });
-            warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = bangGeo,
-                Stroke = cautionBrush,
-                StrokeThickness = 1.8,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round
-            });
-            var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 2.1,
-                Height = 2.1,
-                Fill = cautionBrush
-            };
-            Canvas.SetLeft(warnDot, 10.95);
-            Canvas.SetTop(warnDot, 16.0);
-            warnCanvas.Children.Add(warnDot);
-
             var iconView = new Viewbox
             {
                 Height = 68,
                 Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = warnCanvas
+                Child = CreateCautionIcon(isLightTheme)
             };
             var text = new TextBlock
             {

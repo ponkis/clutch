@@ -408,6 +408,57 @@ Test("TrayPolicy close actions and tooltip formatting", () =>
     AssertEqual(TrayPolicy.MaxTooltipLength, longTip.Length);
     Assert(longTip.EndsWith('…'), "Truncated tooltip must end with ellipsis");
     AssertEqual("Clutch", TrayPolicy.TruncateTooltip("   "));
+
+    // Exit confirmation prompt resolution (always confirms, warns when links are active)
+    var idlePrompt = TrayPolicy.ResolveExitPrompt(0);
+    AssertEqual(TrayExitPromptKind.Idle, idlePrompt.Kind);
+    AssertEqual(0, idlePrompt.ActiveLinkCount);
+    Assert(!idlePrompt.HasActiveLinks);
+    AssertEqual(TrayExitPromptKind.Idle, TrayPolicy.ResolveExitPrompt(-3).Kind);
+
+    var onePrompt = TrayPolicy.ResolveExitPrompt(1);
+    AssertEqual(TrayExitPromptKind.ActiveOne, onePrompt.Kind);
+    AssertEqual(1, onePrompt.ActiveLinkCount);
+    Assert(onePrompt.HasActiveLinks);
+
+    var manyPrompt = TrayPolicy.ResolveExitPrompt(4);
+    AssertEqual(TrayExitPromptKind.ActiveMany, manyPrompt.Kind);
+    AssertEqual(4, manyPrompt.ActiveLinkCount);
+    Assert(manyPrompt.HasActiveLinks);
+
+    // Signed multi-monitor coordinate decoding from NOTIFYICON_VERSION_4 wParam
+    static nuint PackPoint(short x, short y) => (nuint)(((uint)(ushort)y << 16) | (ushort)x);
+    AssertEqual((1820, 1060), TrayPolicy.UnpackSignedPoint(PackPoint(1820, 1060)));
+    AssertEqual((-320, -48), TrayPolicy.UnpackSignedPoint(PackPoint(-320, -48)));
+
+    // Native Win32 menu theme mode resolution
+    AssertEqual(NativeMenuThemeMode.AllowDark, TrayPolicy.ResolveMenuThemeMode("system"));
+    AssertEqual(NativeMenuThemeMode.AllowDark, TrayPolicy.ResolveMenuThemeMode(null));
+    AssertEqual(NativeMenuThemeMode.ForceDark, TrayPolicy.ResolveMenuThemeMode("dark"));
+    AssertEqual(NativeMenuThemeMode.ForceLight, TrayPolicy.ResolveMenuThemeMode("light"));
+
+    // 32-bit BGRA straight -> premultiplied alpha conversion for MENUITEMINFOW.hbmpItem
+    byte[] bgra =
+    [
+        200, 100, 50, 0,     // fully transparent -> RGB zeroed
+        200, 100, 50, 128,   // 50% alpha -> premultiplied
+        200, 100, 50, 255    // opaque -> unchanged
+    ];
+    Assert(TrayPolicy.PremultiplyBgra(bgra), "Non-zero alpha pixels should return true");
+    AssertEqual((byte)0, bgra[0]);
+    AssertEqual((byte)0, bgra[1]);
+    AssertEqual((byte)0, bgra[2]);
+    AssertEqual((byte)100, bgra[4]);
+    AssertEqual((byte)50, bgra[5]);
+    AssertEqual((byte)25, bgra[6]);
+    AssertEqual((byte)128, bgra[7]);
+    AssertEqual((byte)200, bgra[8]);
+    AssertEqual((byte)100, bgra[9]);
+    AssertEqual((byte)50, bgra[10]);
+    AssertEqual((byte)255, bgra[11]);
+
+    byte[] allZeroAlpha = [10, 20, 30, 0, 40, 50, 60, 0];
+    Assert(!TrayPolicy.PremultiplyBgra(allZeroAlpha), "All-zero alpha buffer should signal fallback");
 });
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");

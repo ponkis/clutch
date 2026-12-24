@@ -23,7 +23,9 @@ internal sealed class TrayIcon : IDisposable
 
     private const uint NIN_SELECT = 0x0400;
     private const uint NIN_KEYSELECT = 0x0401;
+    private const uint WM_CONTEXTMENU = 0x007B;
     private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_RBUTTONUP = 0x0205;
 
     private const uint IMAGE_ICON = 1;
     private const uint LR_LOADFROMFILE = 0x00000010;
@@ -54,9 +56,25 @@ internal sealed class TrayIcon : IDisposable
         public nint hBalloonIcon;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NOTIFYICONIDENTIFIER
+    {
+        public uint cbSize;
+        public nint hWnd;
+        public uint uID;
+        public Guid guidItem;
+    }
+
     private readonly nint hwnd;
     private readonly string iconPath;
     private readonly Action onActivate;
+    private readonly Action<int, int> onContextMenu;
     private readonly uint taskbarCreatedMsg;
     private nint iconHandle;
     private string currentTooltip = "Clutch";
@@ -67,11 +85,12 @@ internal sealed class TrayIcon : IDisposable
 
     public bool IsVisible => visible;
 
-    public TrayIcon(nint hwnd, string iconPath, Action onActivate)
+    public TrayIcon(nint hwnd, string iconPath, Action onActivate, Action<int, int> onContextMenu)
     {
         this.hwnd = hwnd;
         this.iconPath = iconPath;
         this.onActivate = onActivate;
+        this.onContextMenu = onContextMenu;
         taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
     }
 
@@ -136,9 +155,40 @@ internal sealed class TrayIcon : IDisposable
 
         uint evt = useVersion4 ? (uint)((ulong)lParam & 0xFFFF) : (uint)(ulong)lParam;
         if (useVersion4 ? evt is NIN_SELECT or NIN_KEYSELECT : evt == WM_LBUTTONUP)
+        {
             onActivate();
+        }
+        else if (useVersion4 ? evt == WM_CONTEXTMENU : evt == WM_RBUTTONUP)
+        {
+            var (x, y) = ResolveContextAnchor(wParam);
+            onContextMenu(x, y);
+        }
 
         return true;
+    }
+
+    private (int X, int Y) ResolveContextAnchor(nuint wParam)
+    {
+        if (useVersion4)
+        {
+            var (x, y) = TrayPolicy.UnpackSignedPoint(wParam);
+            if (x != 0 || y != 0)
+                return (x, y);
+
+            var id = new NOTIFYICONIDENTIFIER
+            {
+                cbSize = (uint)Marshal.SizeOf<NOTIFYICONIDENTIFIER>(),
+                hWnd = hwnd,
+                uID = TrayIconId
+            };
+            if (Shell_NotifyIconGetRect(ref id, out var rect) == 0
+                && (rect.Right > rect.Left || rect.Bottom > rect.Top))
+            {
+                return ((rect.Left + rect.Right) / 2, rect.Top);
+            }
+        }
+
+        return GetCursorPos(out var pt) ? (pt.X, pt.Y) : (0, 0);
     }
 
     private void Reinstall()
@@ -186,6 +236,12 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", CharSet = CharSet.Unicode)]
     private static extern bool Shell_NotifyIcon(uint dwMessage, ref NOTIFYICONDATAW lpData);
+
+    [DllImport("shell32.dll")]
+    private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER identifier, out RECT iconLocation);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
 
     [DllImport("user32.dll", EntryPoint = "RegisterWindowMessageW", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string lpString);

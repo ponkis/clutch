@@ -94,8 +94,12 @@ Confirm all commands exit with code 0 and produce:
   - While at least one link is active, click `×` and confirm the **Keep sharing?** dialog offers **Minimize**, **Stop and exit**, and **Cancel**.
 - Enable **Settings → General → Close to system tray**:
   - Click `×` and confirm Clutch hides to the system tray (the tray icon appears only while hidden, with its tooltip reflecting any active links) and any active links keep serving.
+  - Right-click the tray icon and verify the native Windows context menu displays the **Clutch** icon and bold name, **Turbo mode** (checked when active), **Settings**, and **Exit**, following Windows/Clutch dark and light themes and active language.
+  - Click **Clutch** in the tray menu and confirm Clutch restores to the foreground; hide back to tray and click **Settings** to confirm Clutch restores directly to Settings.
+  - Hide back to tray and toggle **Turbo mode** from the tray menu: turning **On** surfaces the existing **Enable Turbo mode?** confirmation dialog and returns Clutch to the tray afterward; turning **Off** updates silently while staying in the tray and syncs with the status bar and Settings toggle.
+  - Right-click the tray icon and click **Exit** (test both with 0 active links and with 1+ active links): confirm Clutch's confirmation dialog appears, **Cancel** returns Clutch to the tray, and **Exit** / **Stop and exit** cleanly terminates Clutch and removes the tray icon.
   - Click the tray icon (or relaunch `Clutch.exe` / share from Explorer) and confirm Clutch restores to the foreground and removes the tray icon.
-  - Launch `Clutch.exe --startup` (with **Close to system tray** both Off and On) and confirm Clutch starts directly in the system tray without flashing a window or taskbar entry, and surfaces cleanly when clicked in the tray, relaunched, or invoked via Explorer.
+  - Launch `Clutch.exe --startup` (with **Close to system tray** both Off and On) and confirm Clutch starts directly in the system tray without flashing a window or taskbar entry, supports the tray menu immediately, and surfaces cleanly when clicked in the tray, relaunched, or invoked via Explorer.
 
 ## Installer verification
 
