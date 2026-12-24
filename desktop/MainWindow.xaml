@@ -49,12 +49,6 @@
                             <TextBlock x:Name="HeroSettingsBtnText" Text="Settings"/>
                         </StackPanel>
                     </Button>
-                    <Border x:Name="HeroStatusPill" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource PillBadge}" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Ellipse x:Name="HeroStatusDot" Width="7" Height="7"/>
-                            <TextBlock x:Name="HeroStatusText" FontSize="12" FontWeight="SemiBold"/>
-                        </StackPanel>
-                    </Border>
                 </Grid>
 
                 <!-- Pinned Compose source card (clings to hero while scrolling) -->

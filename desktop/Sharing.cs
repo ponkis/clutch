@@ -21,6 +21,7 @@ public sealed partial class MainWindow
     private bool showingLocalSend;
     private bool pollingLocalSend;
     private bool promptingPin;
+    private bool suppressAccessWarning;
     private string lastRenderedPeersKey = "";
     private string lastTransferNoticeKey = "";
 
@@ -100,8 +101,16 @@ public sealed partial class MainWindow
 
         bool allowWrite = directory && !bundle;
         AccessCard.Visibility = When(allowWrite);
-        Access.ItemsSource = GetPermissionLabels();
-        Access.SelectedIndex = allowWrite && defaults.Access == "readwrite" ? 1 : 0;
+        suppressAccessWarning = true;
+        try
+        {
+            Access.ItemsSource = GetPermissionLabels();
+            Access.SelectedIndex = allowWrite && defaults.Access == "readwrite" ? 1 : 0;
+        }
+        finally
+        {
+            suppressAccessWarning = false;
+        }
         UpdateAccessHint();
 
         Protect.IsOn = defaults.Protect;
@@ -127,7 +136,29 @@ public sealed partial class MainWindow
             await Create(autoCopy: true);
     }
 
-    private void Access_Changed(object sender, SelectionChangedEventArgs e) => UpdateAccessHint();
+    private async void Access_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressAccessWarning && drive && Access.SelectedIndex == 1)
+        {
+            Access.IsEnabled = false;
+            bool allowed = false;
+            try
+            {
+                allowed = await ConfirmDriveReadWriteAsync();
+            }
+            finally
+            {
+                Access.IsEnabled = true;
+            }
+            if (!allowed)
+            {
+                suppressAccessWarning = true;
+                try { Access.SelectedIndex = 0; }
+                finally { suppressAccessWarning = false; }
+            }
+        }
+        UpdateAccessHint();
+    }
 
     private void UpdateAccessHint()
     {
@@ -249,11 +280,11 @@ public sealed partial class MainWindow
 
         UpdatePinDisplay();
         UpdateResultTabs(animate: false);
-        SetHero([(Loc.Get("ActiveShare"), null)], showBack: true, statusText: Loc.Get("StatusLive"), pinResult: true);
+        SetHero([(Loc.Get("ActiveShare"), null)], showBack: true, pinResult: true);
         SetPage(Result, back: false);
 
-        if (autoCopy && Copy(share.Url, Loc.Get("LinkCopied"), CopyLinkIcon))
-            HeroStatusText.Text = Loc.Get("StatusCopied");
+        if (autoCopy)
+            Copy(share.Url, Loc.Get("LinkCopied"), CopyLinkIcon);
         if (!local)
             Code.Source = RenderQr(await host.Send<Qr>(new { op = "qr", share.Id }));
         if (hasLocalSend)

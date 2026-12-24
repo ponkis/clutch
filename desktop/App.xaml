@@ -189,15 +189,6 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
             </Style>
-            <Style x:Key="AboutLogoFrame" TargetType="Border">
-                <Setter Property="Width" Value="64"/>
-                <Setter Property="Height" Value="64"/>
-                <Setter Property="CornerRadius" Value="14"/>
-                <Setter Property="Padding" Value="2"/>
-                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}"/>
-                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
-                <Setter Property="BorderThickness" Value="1"/>
-            </Style>
             <Style x:Key="ColorSwatchButton" TargetType="Button">
                 <Setter Property="Width" Value="34"/>
                 <Setter Property="Height" Value="34"/>

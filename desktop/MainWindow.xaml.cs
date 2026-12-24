@@ -281,7 +281,11 @@ public sealed partial class MainWindow : Window
         uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!applyingAppearance)
+            {
                 ApplyAppearance(refreshThemeResources: false);
+                if (SettingsView.Visibility == Visibility.Visible && settingsRoute == SettingsRoute.Appearance && settings.AccentMode == "system")
+                    RenderSettingsPage(animate: false, back: false);
+            }
         });
         Root.Loaded += (_, _) =>
         {
@@ -1075,7 +1079,6 @@ public sealed partial class MainWindow : Window
 
         ResultIconBadge.Background = new SolidColorBrush(WithAlpha(accent, 0x26));
         ResultItemIcon.Foreground = liveAccentBrush;
-        HeroStatusDot.Fill = liveAccentBrush;
     }
 
     private void ApplyDropBorderStrokes()
@@ -1181,7 +1184,13 @@ public sealed partial class MainWindow : Window
             Links.ChildrenTransitions = [];
     }
 
-    private ContentDialog CreateDialog(string title, object content, string primaryButtonText, string closeButtonText, string? secondaryButtonText = null)
+    private ContentDialog CreateDialog(
+        string title,
+        object content,
+        string primaryButtonText,
+        string closeButtonText,
+        string? secondaryButtonText = null,
+        ContentDialogButton defaultButton = ContentDialogButton.Primary)
     {
         var dialog = new ContentDialog
         {
@@ -1191,7 +1200,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = closeButtonText,
             XamlRoot = Root.XamlRoot,
             RequestedTheme = ResolveRequestedTheme(),
-            DefaultButton = ContentDialogButton.Primary
+            DefaultButton = defaultButton
         };
         if (secondaryButtonText != null)
             dialog.SecondaryButtonText = secondaryButtonText;
@@ -1225,9 +1234,17 @@ public sealed partial class MainWindow : Window
         ExpiryDay.Header = Loc.Get("ExpirationDate");
         ExpiryTime.Header = Loc.Get("LocalTime");
         PermissionsTitle.Text = Loc.Get("Permissions");
-        int savedAccessIndex = Access.SelectedIndex;
-        Access.ItemsSource = GetPermissionLabels();
-        Access.SelectedIndex = savedAccessIndex < 0 ? 0 : savedAccessIndex;
+        suppressAccessWarning = true;
+        try
+        {
+            int savedAccessIndex = Access.SelectedIndex;
+            Access.ItemsSource = GetPermissionLabels();
+            Access.SelectedIndex = savedAccessIndex < 0 ? 0 : savedAccessIndex;
+        }
+        finally
+        {
+            suppressAccessWarning = false;
+        }
         UpdateAccessHint();
 
         ProtectTitle.Text = Loc.Get("RequirePin");
@@ -1314,14 +1331,11 @@ public sealed partial class MainWindow : Window
         IEnumerable<(string Label, Action? Click)> crumbs,
         bool showBack,
         bool showSettingsBtn = false,
-        string? statusText = null,
         bool pinCompose = false,
         bool pinResult = false)
     {
         HeroBack.Visibility = When(showBack);
         HeroSettingsBtn.Visibility = When(showSettingsBtn);
-        HeroStatusPill.Visibility = When(statusText != null);
-        if (statusText != null) HeroStatusText.Text = statusText;
         HeroComposePin.Visibility = When(pinCompose);
         HeroResultPin.Visibility = When(pinResult);
 
@@ -1602,109 +1616,127 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(StatusLinksBtn, linksTip);
     }
 
+    private async Task<bool> ConfirmWarningAsync(
+        string title,
+        string bodyText,
+        string confirmButtonText,
+        ContentDialogButton defaultButton = ContentDialogButton.Primary)
+    {
+        if (asking) return false;
+        asking = true;
+        try
+        {
+            Color cautionColor = isLightTheme
+                ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
+                : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
+            Color cautionTint = isLightTheme
+                ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
+                : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
+            var cautionBrush = new SolidColorBrush(cautionColor);
+
+            var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
+            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
+            triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
+            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
+            triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
+            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
+            var triangleGeo = new PathGeometry();
+            triangleGeo.Figures.Add(triangleFigure);
+
+            var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
+            bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
+            var bangGeo = new PathGeometry();
+            bangGeo.Figures.Add(bangFigure);
+
+            var warnCanvas = new Canvas { Width = 24, Height = 22 };
+            warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = triangleGeo,
+                Fill = new SolidColorBrush(cautionTint),
+                Stroke = cautionBrush,
+                StrokeThickness = 1.5,
+                StrokeLineJoin = PenLineJoin.Round
+            });
+            warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = bangGeo,
+                Stroke = cautionBrush,
+                StrokeThickness = 1.8,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            });
+            var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 2.1,
+                Height = 2.1,
+                Fill = cautionBrush
+            };
+            Canvas.SetLeft(warnDot, 10.95);
+            Canvas.SetTop(warnDot, 16.0);
+            warnCanvas.Children.Add(warnDot);
+
+            var iconView = new Viewbox
+            {
+                Height = 68,
+                Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = warnCanvas
+            };
+            var text = new TextBlock
+            {
+                Text = bodyText,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            int resizePasses = 0;
+            text.SizeChanged += (_, e) =>
+            {
+                if (resizePasses >= 2 || e.NewSize.Height < 20) return;
+                double targetH = Math.Clamp(e.NewSize.Height, 44, 112);
+                if (Math.Abs(iconView.Height - targetH) > 1.5)
+                {
+                    resizePasses++;
+                    iconView.Height = targetH;
+                }
+            };
+
+            var body = new Grid { ColumnSpacing = 16, MaxWidth = 440 };
+            body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(text, 1);
+            body.Children.Add(iconView);
+            body.Children.Add(text);
+
+            var dialog = CreateDialog(
+                title,
+                body,
+                confirmButtonText,
+                Loc.Get("Cancel"),
+                defaultButton: defaultButton);
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            asking = false;
+        }
+    }
+
+    private Task<bool> ConfirmDriveReadWriteAsync() => ConfirmWarningAsync(
+        Loc.Get("DriveReadWriteConfirmTitle"),
+        Loc.Get("DriveReadWriteConfirmBody"),
+        Loc.Get("DriveReadWriteConfirmAllow"),
+        defaultButton: ContentDialogButton.Close);
+
     private async Task<bool> SetTurboEnabledAsync(bool enabled, bool syncSettingsPage = true)
     {
         if (settings.Turbo == enabled) return true;
-        if (enabled)
+        if (enabled && !await ConfirmWarningAsync(
+            Loc.Get("TurboConfirmTitle"),
+            Loc.Get("TurboConfirmBody"),
+            Loc.Get("TurboConfirmEnable")))
         {
-            if (asking) return false;
-            asking = true;
-            try
-            {
-                Color cautionColor = isLightTheme
-                    ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
-                    : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
-                Color cautionTint = isLightTheme
-                    ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
-                    : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
-                var cautionBrush = new SolidColorBrush(cautionColor);
-
-                var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
-                triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
-                triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
-                triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
-                triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
-                triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
-                var triangleGeo = new PathGeometry();
-                triangleGeo.Figures.Add(triangleFigure);
-
-                var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
-                bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
-                var bangGeo = new PathGeometry();
-                bangGeo.Figures.Add(bangFigure);
-
-                var warnCanvas = new Canvas { Width = 24, Height = 22 };
-                warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-                {
-                    Data = triangleGeo,
-                    Fill = new SolidColorBrush(cautionTint),
-                    Stroke = cautionBrush,
-                    StrokeThickness = 1.5,
-                    StrokeLineJoin = PenLineJoin.Round
-                });
-                warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-                {
-                    Data = bangGeo,
-                    Stroke = cautionBrush,
-                    StrokeThickness = 1.8,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round
-                });
-                var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
-                {
-                    Width = 2.1,
-                    Height = 2.1,
-                    Fill = cautionBrush
-                };
-                Canvas.SetLeft(warnDot, 10.95);
-                Canvas.SetTop(warnDot, 16.0);
-                warnCanvas.Children.Add(warnDot);
-
-                var iconView = new Viewbox
-                {
-                    Height = 68,
-                    Stretch = Stretch.Uniform,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = warnCanvas
-                };
-                var text = new TextBlock
-                {
-                    Text = Loc.Get("TurboConfirmBody"),
-                    TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13.5,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                int resizePasses = 0;
-                text.SizeChanged += (_, e) =>
-                {
-                    if (resizePasses >= 2 || e.NewSize.Height < 20) return;
-                    double targetH = Math.Clamp(e.NewSize.Height, 44, 112);
-                    if (Math.Abs(iconView.Height - targetH) > 1.5)
-                    {
-                        resizePasses++;
-                        iconView.Height = targetH;
-                    }
-                };
-
-                var body = new Grid { ColumnSpacing = 16, MaxWidth = 440 };
-                body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-                Grid.SetColumn(text, 1);
-                body.Children.Add(iconView);
-                body.Children.Add(text);
-
-                var dialog = CreateDialog(
-                    Loc.Get("TurboConfirmTitle"),
-                    body,
-                    Loc.Get("TurboConfirmEnable"),
-                    Loc.Get("Cancel"));
-                if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-                    return false;
-            }
-            finally
-            {
-                asking = false;
-            }
+            return false;
         }
 
         SaveSettings(settings with { Turbo = enabled });
