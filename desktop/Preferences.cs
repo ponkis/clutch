@@ -43,7 +43,8 @@ internal sealed record Preferences(
     bool ShowStatusBar = true,
     int? WindowWidth = null,
     int? WindowHeight = null,
-    string? DeviceName = null)
+    string? DeviceName = null,
+    bool CloseToTray = false)
 {
     public const int MaxDeviceNameLength = 64;
     public static string SettingsDirectory => Path.Combine(
@@ -142,7 +143,8 @@ internal sealed record Preferences(
             ShowStatusBar,
             winW,
             winH,
-            NormalizeDeviceName(DeviceName));
+            NormalizeDeviceName(DeviceName),
+            CloseToTray);
     }
 
     public static Preferences Read(string? path = null)

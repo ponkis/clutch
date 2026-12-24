@@ -53,7 +53,7 @@ public partial class App : Application
             Loc.Initialize(prefs.Language, overrides: Loc.UserDirectory);
 
             var rawArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
-            bool startMinimized = StartupPolicy.IsStartupLaunch(rawArgs);
+            bool startInTray = StartupPolicy.IsStartupLaunch(rawArgs);
             string[]? paths = ParseLaunchArgs(rawArgs);
             var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             if (!activation.Start(paths, next => queue.TryEnqueue(() => window?.Present(next))))
@@ -63,7 +63,7 @@ public partial class App : Application
             }
             window = new MainWindow(prefs);
             window.Closed += (_, _) => activation.Dispose();
-            window.Present(paths, startMinimized: startMinimized && paths is null);
+            window.Present(paths, startInTray: startInTray && paths is null);
         }
         catch (Exception ex)
         {

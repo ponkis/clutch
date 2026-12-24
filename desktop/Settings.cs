@@ -257,6 +257,17 @@ public sealed partial class MainWindow
                 string status = Startup.SetEnabled(on);
                 Message(status, on ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
             }));
+        SettingsCards.Children.Add(ToggleCard(
+            Loc.Get("CloseToTrayTitle"),
+            Loc.Get("CloseToTrayDesc"),
+            settings.CloseToTray,
+            on =>
+            {
+                SaveSettings(settings with { CloseToTray = on });
+                Message(
+                    Loc.Get(on ? "CloseToTrayEnabled" : "CloseToTrayDisabled"),
+                    on ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+            }));
         SettingsCards.Children.Add(AsyncToggleCard(
             Loc.Get("TurboModeTitle"),
             Loc.Get("TurboModeDesc"),

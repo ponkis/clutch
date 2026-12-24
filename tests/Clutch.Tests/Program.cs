@@ -135,6 +135,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(null, fresh.WindowWidth);
     AssertEqual(null, fresh.WindowHeight);
     AssertEqual(null, fresh.DeviceName);
+    AssertEqual(false, fresh.CloseToTray, "CloseToTray must default to false");
 
     // Older settings.json lacking Theme, AccentMode, Language, Animations
     var migrated = Preferences.Parse("""
@@ -151,6 +152,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(true, migrated.Animations, "Missing Animations field must default to true");
     AssertEqual(true, migrated.ShowStatusBar, "Missing ShowStatusBar field must default to true");
     AssertEqual(null, migrated.DeviceName, "Missing DeviceName field must default to null");
+    AssertEqual(false, migrated.CloseToTray, "Missing CloseToTray field must default to false");
     AssertEqual(true, migrated.For(ShareCategory.Folder).LocalSend, "Legacy Smb flag should migrate to LocalSend");
 
     // Invalid theme/color/window-size/device-name values normalize cleanly
@@ -192,7 +194,8 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
             ShowStatusBar: false,
             WindowWidth: 740,
             WindowHeight: 780,
-            DeviceName: "  Studio PC  ");
+            DeviceName: "  Studio PC  ",
+            CloseToTray: true);
         saved.Save(tempFile);
         var loaded = Preferences.Read(tempFile);
         AssertEqual("dark", loaded.Theme);
@@ -204,6 +207,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
         AssertEqual(740, loaded.WindowWidth);
         AssertEqual(780, loaded.WindowHeight);
         AssertEqual("Studio PC", loaded.DeviceName);
+        AssertEqual(true, loaded.CloseToTray);
     }
     finally
     {
@@ -305,6 +309,58 @@ Test("WindowSizing bounds, DPI scaling, work-area capping, and responsive breakp
     var expanded = WindowSizing.ClassifyTier(806, 853);
     AssertEqual(WidthTier.Expanded, expanded.Width);
     AssertEqual(HeightTier.Tall, expanded.Height);
+
+    // Bounded maximize resizes to current max bounds (preserving center, clamped to work area) and toggles back
+    var startRect = new WindowRectPx(650, 180, 620, 680);
+    var maximized = WindowSizing.ComputeMaximizeTransition(
+        startRect, WindowSizing.DefaultDip, savedRestore: null, dpi: 96, 0, 0, 1920, 1040);
+    Assert(!maximized.Restoring, "First maximize should expand");
+    AssertEqual(new WindowRectPx(550, 90, 820, 860), maximized.TargetRect);
+    AssertEqual(WindowSizing.MaxDip, maximized.TargetDip);
+    Assert(maximized.NextRestore.HasValue, "Expanding should record a restore snapshot");
+
+    // Clicking maximize again without moving restores exact previous position and size
+    var restored = WindowSizing.ComputeMaximizeTransition(
+        maximized.TargetRect, maximized.TargetDip, maximized.NextRestore, dpi: 96, 0, 0, 1920, 1040);
+    Assert(restored.Restoring, "Second maximize at max bounds should restore");
+    AssertEqual(startRect, restored.TargetRect);
+    AssertEqual(WindowSizing.DefaultDip, restored.TargetDip);
+    AssertEqual(null, restored.NextRestore);
+
+    // Corner-docked window expands clamped inside work area and restores back to its original corner if unmoved
+    var cornerStart = new WindowRectPx(0, 0, 620, 680);
+    var cornerMax = WindowSizing.ComputeMaximizeTransition(
+        cornerStart, WindowSizing.DefaultDip, savedRestore: null, dpi: 96, 0, 0, 1920, 1040);
+    AssertEqual(new WindowRectPx(0, 0, 820, 860), cornerMax.TargetRect);
+    var cornerRestore = WindowSizing.ComputeMaximizeTransition(
+        cornerMax.TargetRect, cornerMax.TargetDip, cornerMax.NextRestore, dpi: 96, 0, 0, 1920, 1040);
+    AssertEqual(cornerStart, cornerRestore.TargetRect);
+
+    // If user drags window while at max size, restoring keeps its new center instead of jumping back
+    var movedMaxRect = new WindowRectPx(1000, 120, 820, 860);
+    var movedRestore = WindowSizing.ComputeMaximizeTransition(
+        movedMaxRect, cornerMax.TargetDip, cornerMax.NextRestore, dpi: 96, 0, 0, 1920, 1040);
+    Assert(movedRestore.Restoring);
+    AssertEqual(new WindowRectPx(1100, 210, 620, 680), movedRestore.TargetRect);
+
+    // High-DPI work-area cap (150% on 1920x1040 -> max 1230x1040) is respected as max current size
+    var hiDpiStart = new WindowRectPx(495, 10, 930, 1020);
+    var hiDpiMax = WindowSizing.ComputeMaximizeTransition(
+        hiDpiStart, WindowSizing.DefaultDip, savedRestore: null, dpi: 144, 0, 0, 1920, 1040);
+    Assert(!hiDpiMax.Restoring);
+    AssertEqual(new WindowRectPx(345, 0, 1230, 1040), hiDpiMax.TargetRect);
+    Assert(WindowSizing.IsAtMaxBoundsPx(hiDpiMax.TargetRect.Width, hiDpiMax.TargetRect.Height, bounds144));
+    var hiDpiRestore = WindowSizing.ComputeMaximizeTransition(
+        hiDpiMax.TargetRect, hiDpiMax.TargetDip, hiDpiMax.NextRestore, dpi: 144, 0, 0, 1920, 1040);
+    Assert(hiDpiRestore.Restoring);
+    AssertEqual(hiDpiStart, hiDpiRestore.TargetRect);
+
+    // Already manually sized to max (no saved snapshot) stays at max bounds without shrinking
+    var manualMax = WindowSizing.ComputeMaximizeTransition(
+        new WindowRectPx(550, 90, 820, 860), WindowSizing.MaxDip, savedRestore: null, dpi: 96, 0, 0, 1920, 1040);
+    Assert(!manualMax.Restoring);
+    AssertEqual(new WindowRectPx(550, 90, 820, 860), manualMax.TargetRect);
+    AssertEqual(null, manualMax.NextRestore);
 });
 
 Test("StartupPolicy command formatting, executable matching, and StartupApproved decoding", () =>
@@ -332,6 +388,26 @@ Test("StartupPolicy command formatting, executable matching, and StartupApproved
     Assert(StartupPolicy.IsStartupLaunch(["--STARTUP"]));
     Assert(!StartupPolicy.IsStartupLaunch(["--share", @"C:\Photos"]));
     Assert(!StartupPolicy.IsStartupLaunch([]));
+});
+
+Test("TrayPolicy close actions and tooltip formatting", () =>
+{
+    // Close behavior truth table
+    AssertEqual(WindowCloseAction.ExitImmediately, TrayPolicy.ResolveCloseAction(closeToTray: false, hasActiveWork: false, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.PromptKeepSharing, TrayPolicy.ResolveCloseAction(closeToTray: false, hasActiveWork: true, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.HideToTray, TrayPolicy.ResolveCloseAction(closeToTray: true, hasActiveWork: false, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.HideToTray, TrayPolicy.ResolveCloseAction(closeToTray: true, hasActiveWork: true, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.ExitImmediately, TrayPolicy.ResolveCloseAction(closeToTray: true, hasActiveWork: true, isExplicitExit: true));
+
+    // Tooltip formatting and 127-char Win32 szTip limit
+    Loc.Initialize("en", languagesDir);
+    AssertEqual("Clutch", TrayPolicy.FormatTooltip(0));
+    AssertEqual("Clutch — 1 active link", TrayPolicy.FormatTooltip(1));
+    AssertEqual("Clutch — 3 active links", TrayPolicy.FormatTooltip(3));
+    string longTip = TrayPolicy.TruncateTooltip(new string('A', 200));
+    AssertEqual(TrayPolicy.MaxTooltipLength, longTip.Length);
+    Assert(longTip.EndsWith('…'), "Truncated tooltip must end with ellipsis");
+    AssertEqual("Clutch", TrayPolicy.TruncateTooltip("   "));
 });
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");

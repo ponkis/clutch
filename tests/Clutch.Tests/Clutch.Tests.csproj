@@ -11,6 +11,7 @@
     <Compile Include="..\..\desktop\Localization.cs" Link="Sources\Localization.cs" />
     <Compile Include="..\..\desktop\Preferences.cs" Link="Sources\Preferences.cs" />
     <Compile Include="..\..\desktop\StartupPolicy.cs" Link="Sources\StartupPolicy.cs" />
+    <Compile Include="..\..\desktop\TrayPolicy.cs" Link="Sources\TrayPolicy.cs" />
     <Compile Include="..\..\desktop\WindowSizing.cs" Link="Sources\WindowSizing.cs" />
     <EmbeddedResource Include="..\..\Languages\en.json" LogicalName="Clutch.English.json" />
     <Content Include="..\..\Languages\*.json" Link="Languages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

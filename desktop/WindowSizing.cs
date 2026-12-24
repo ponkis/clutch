@@ -18,6 +18,17 @@ internal readonly record struct WindowSizeDip(int Width, int Height);
 internal readonly record struct WindowSizePx(int Width, int Height);
 internal readonly record struct WindowTrackBoundsPx(int MinWidth, int MinHeight, int MaxWidth, int MaxHeight);
 internal readonly record struct WindowRectPx(int X, int Y, int Width, int Height);
+internal readonly record struct WindowRestoreSnapshot(
+    WindowSizeDip SizeDip,
+    int OriginalX,
+    int OriginalY,
+    int MaximizedX,
+    int MaximizedY);
+internal readonly record struct MaximizeTransition(
+    WindowRectPx TargetRect,
+    WindowSizeDip TargetDip,
+    WindowRestoreSnapshot? NextRestore,
+    bool Restoring);
 
 internal readonly record struct ResponsiveLayoutTier(WidthTier Width, HeightTier Height)
 {
@@ -42,6 +53,7 @@ internal static class WindowSizing
     public const double TallHeightThresholdDip = 760.0;
 
     public static WindowSizeDip DefaultDip { get; } = new(DefaultWidthDip, DefaultHeightDip);
+    public static WindowSizeDip MaxDip { get; } = new(MaxWidthDip, MaxHeightDip);
 
     public static uint NormalizeDpi(uint dpi) => dpi == 0 ? 96u : dpi;
 
@@ -117,6 +129,100 @@ internal static class WindowSizing
             Math.Clamp(y, workAreaY, maxY),
             size.Width,
             size.Height);
+    }
+
+    public static bool IsAtMaxBoundsPx(int widthPx, int heightPx, WindowTrackBoundsPx bounds, int tolerancePx = 2) =>
+        widthPx >= bounds.MaxWidth - tolerancePx && heightPx >= bounds.MaxHeight - tolerancePx;
+
+    public static WindowRectPx ComputeResizedRectKeepingCenterPx(
+        WindowSizeDip targetDip,
+        uint dpi,
+        WindowRectPx currentRect,
+        int workAreaX,
+        int workAreaY,
+        int workAreaWidth,
+        int workAreaHeight)
+    {
+        if (currentRect.Width <= 0 || currentRect.Height <= 0)
+        {
+            return ComputeWindowRectPx(
+                targetDip, dpi, workAreaX, workAreaY, workAreaWidth, workAreaHeight, center: true);
+        }
+
+        var size = ToPixelsClamped(targetDip, dpi, workAreaWidth, workAreaHeight);
+        int maxX = workAreaX + Math.Max(0, workAreaWidth - size.Width);
+        int maxY = workAreaY + Math.Max(0, workAreaHeight - size.Height);
+        int x = currentRect.X + (currentRect.Width - size.Width) / 2;
+        int y = currentRect.Y + (currentRect.Height - size.Height) / 2;
+        return new WindowRectPx(
+            Math.Clamp(x, workAreaX, maxX),
+            Math.Clamp(y, workAreaY, maxY),
+            size.Width,
+            size.Height);
+    }
+
+    public static MaximizeTransition ComputeMaximizeTransition(
+        WindowRectPx currentRect,
+        WindowSizeDip currentDip,
+        WindowRestoreSnapshot? savedRestore,
+        uint dpi,
+        int workAreaX,
+        int workAreaY,
+        int workAreaWidth,
+        int workAreaHeight,
+        bool allowRestoreToggle = true)
+    {
+        var bounds = ComputeTrackBoundsPx(dpi, workAreaWidth, workAreaHeight);
+        bool atMax = IsAtMaxBoundsPx(currentRect.Width, currentRect.Height, bounds);
+
+        if (atMax && allowRestoreToggle && savedRestore is { } restore)
+        {
+            bool unmoved = Math.Abs(currentRect.X - restore.MaximizedX) <= 2
+                && Math.Abs(currentRect.Y - restore.MaximizedY) <= 2;
+            WindowRectPx restoreRect = unmoved
+                ? ComputeWindowRectPx(
+                    restore.SizeDip,
+                    dpi,
+                    workAreaX,
+                    workAreaY,
+                    workAreaWidth,
+                    workAreaHeight,
+                    center: false,
+                    currentX: restore.OriginalX,
+                    currentY: restore.OriginalY)
+                : ComputeResizedRectKeepingCenterPx(
+                    restore.SizeDip,
+                    dpi,
+                    currentRect,
+                    workAreaX,
+                    workAreaY,
+                    workAreaWidth,
+                    workAreaHeight);
+            var actualRestoreDip = ToDipClamped(restoreRect.Width, restoreRect.Height, dpi);
+            return new MaximizeTransition(restoreRect, actualRestoreDip, NextRestore: null, Restoring: true);
+        }
+
+        var maxRect = ComputeResizedRectKeepingCenterPx(
+            MaxDip,
+            dpi,
+            currentRect,
+            workAreaX,
+            workAreaY,
+            workAreaWidth,
+            workAreaHeight);
+        var actualMaxDip = ToDipClamped(maxRect.Width, maxRect.Height, dpi);
+        WindowSizeDip restoreSizeDip = currentRect.Width > 0 && currentRect.Height > 0
+            ? ToDipClamped(currentRect.Width, currentRect.Height, dpi)
+            : ClampDip(currentDip);
+        WindowRestoreSnapshot? nextRestore = atMax
+            ? savedRestore
+            : new WindowRestoreSnapshot(
+                restoreSizeDip,
+                currentRect.X,
+                currentRect.Y,
+                maxRect.X,
+                maxRect.Y);
+        return new MaximizeTransition(maxRect, actualMaxDip, nextRestore, Restoring: false);
     }
 
     public static ResponsiveLayoutTier ClassifyTier(double clientWidthDip, double clientHeightDip)
