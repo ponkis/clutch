@@ -1372,6 +1372,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyAnimationsSetting()
     {
+        MarqueeText.GlobalAnimationsEnabled = AnimationsEnabled;
         if (AnimationsEnabled)
             Links.ChildrenTransitions = [new RepositionThemeTransition()];
         else
@@ -1838,13 +1839,11 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                item = new TextBlock
+                item = new MarqueeText
                 {
                     Text = label,
                     FontSize = titleSize,
                     FontWeight = FontWeights.SemiBold,
-                    MaxLines = 1,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
                 };
             }
@@ -2314,12 +2313,11 @@ public sealed partial class MainWindow : Window
         };
 
         // Title + scannable micro-badges + compact expiry
-        var name = new TextBlock
+        var name = new MarqueeText
         {
             Text = share.Name,
             FontSize = 14,
-            FontWeight = FontWeights.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            FontWeight = FontWeights.SemiBold
         };
 
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
@@ -2334,12 +2332,11 @@ public sealed partial class MainWindow : Window
         if (share.LocalSend)
             badges.Children.Add(LinkChip("\uE724", Loc.Get("SummaryLocalSend"), caution: false, accent: true));
 
-        var expiryText = new TextBlock
+        var expiryText = new MarqueeText
         {
             Text = LinkExpirySummary(share),
             FontSize = 11.5,
-            Style = (Style)Application.Current.Resources["SecondaryText"],
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextStyle = (Style)Application.Current.Resources["SecondaryText"],
             VerticalAlignment = VerticalAlignment.Center
         };
         var metaGrid = new Grid { ColumnSpacing = 7, RowSpacing = 4 };

@@ -45,8 +45,9 @@ Confirm all commands exit with code 0 and produce:
   - Click **System** and confirm Windows' native accent color returns immediately.
   - Restart Clutch and confirm the selected accent persists.
 - **Animations**: Verify default is **On**.
-  - Toggle **Animations** **Off**: switch between Home, Settings subpages, Composer, Browser/LocalSend tabs, trigger a toast notification, drag a file over the DropZone, and copy a link — confirm transitions and hover/drop states snap cleanly without lag or stuck opacity.
-  - Toggle **Animations** back **On** and verify smooth transitions and spring physics return.
+  - Hover over a truncated file name, long folder path, share URL, LocalSend device name, or narrow breadcrumb for ~1.5 seconds and confirm it smoothly scrolls with soft edge fades, pauses cleanly at the origin, and eases back to rest when the cursor leaves.
+  - Toggle **Animations** **Off**: switch between Home, Settings subpages, Composer, Browser/LocalSend tabs, trigger a toast notification, drag a file over the DropZone, copy a link, and hover a truncated label — confirm transitions snap cleanly and truncated text reveals via a native tooltip instead of marquee scrolling.
+  - Toggle **Animations** back **On** and verify smooth transitions, spring physics, and hover marquee scrolling return.
   - Restart Clutch and verify persistence.
 
 ## Languages and custom translations

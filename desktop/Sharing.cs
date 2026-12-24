@@ -434,17 +434,16 @@ public sealed partial class MainWindow
             ? peer.Ip
             : $"{peer.DeviceModel}  ·  {peer.Ip}";
         var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(new TextBlock
+        info.Children.Add(new MarqueeText
         {
             Text = peer.Alias,
             FontWeight = FontWeights.SemiBold,
-            FontSize = 14,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            FontSize = 14
         });
-        info.Children.Add(new TextBlock
+        info.Children.Add(new MarqueeText
         {
             Text = detail,
-            Style = (Style)Application.Current.Resources["Hint"]
+            TextStyle = (Style)Application.Current.Resources["Hint"]
         });
 
         var sendBtn = new Button

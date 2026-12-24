@@ -19,7 +19,7 @@ namespace Clutch;
 internal sealed class BreadcrumbLink : ContentControl
 {
     private readonly Action onClick;
-    private readonly TextBlock label;
+    private readonly MarqueeText label;
 
     public BreadcrumbLink(string text, Action onClick, double fontSize = 26)
     {
@@ -28,17 +28,14 @@ internal sealed class BreadcrumbLink : ContentControl
         UseSystemFocusVisuals = true;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
         AutomationProperties.SetName(this, text);
-        ToolTipService.SetToolTip(this, text);
 
-        label = new TextBlock
+        label = new MarqueeText
         {
             Text = text,
             FontSize = fontSize,
             FontWeight = FontWeights.SemiBold,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.Resources["SecondaryText"]
+            TextStyle = (Style)Application.Current.Resources["SecondaryText"]
         };
         Content = label;
         VerticalAlignment = VerticalAlignment.Center;
@@ -65,17 +62,17 @@ internal sealed class BreadcrumbLink : ContentControl
         bool isLight = ActualTheme == ElementTheme.Light;
         if (!hovering)
         {
-            label.Style = (Style)Application.Current.Resources["SecondaryText"];
+            label.TextStyle = (Style)Application.Current.Resources["SecondaryText"];
             label.Opacity = 1.0;
         }
         else if (isLight)
         {
-            label.Style = (Style)Application.Current.Resources["PrimaryText"];
+            label.TextStyle = (Style)Application.Current.Resources["PrimaryText"];
             label.Opacity = pressed ? 0.72 : 0.90;
         }
         else
         {
-            label.Style = (Style)Application.Current.Resources["SecondaryText"];
+            label.TextStyle = (Style)Application.Current.Resources["SecondaryText"];
             label.Opacity = pressed ? 0.45 : 0.62;
         }
     }
@@ -1126,12 +1123,11 @@ public sealed partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["SecondaryIcon"]
         };
-        var title = new TextBlock
+        var title = new MarqueeText
         {
             Text = label,
             FontSize = 13.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            VerticalAlignment = VerticalAlignment.Center
         };
         var external = new FontIcon
         {
@@ -1300,7 +1296,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new FontIcon { Glyph = glyph, FontSize = 13 },
-                    new TextBlock { Text = label, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis }
+                    new MarqueeText { Text = label, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center }
                 }
             }
         };

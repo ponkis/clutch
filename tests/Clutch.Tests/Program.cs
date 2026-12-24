@@ -678,6 +678,72 @@ Test("UpdateService validates releases, DPAPI staging, SHA-256 verification, and
     }
 });
 
+Test("MarqueeScrollPolicy plans loop motion, edge fades, normalized brush bounds, and smooth returns", () =>
+{
+    Assert(!MarqueeScrollPolicy.IsTruncated(0, 200));
+    Assert(!MarqueeScrollPolicy.IsTruncated(200, 0));
+    Assert(!MarqueeScrollPolicy.IsTruncated(double.NaN, 200));
+    Assert(!MarqueeScrollPolicy.IsTruncated(200.4, 200));
+    Assert(MarqueeScrollPolicy.IsTruncated(201.0, 200));
+
+    var notTruncated = MarqueeScrollPolicy.CreatePlan(180, 200, 16);
+    Assert(!notTruncated.IsScrollable);
+    AssertEqual(0.0, MarqueeScrollPolicy.EvaluateLoopOffset(notTruncated, 2.0));
+
+    var plan = MarqueeScrollPolicy.CreatePlan(340, 220, 16);
+    Assert(plan.IsScrollable);
+    Assert(plan.LoopGap is >= MarqueeScrollPolicy.MinLoopGap and <= MarqueeScrollPolicy.MaxLoopGap);
+    Assert(plan.FadeFraction is > 0.0 and <= MarqueeScrollPolicy.MaxSingleEdgeFadeRatio);
+
+    AssertEqual(0.0, MarqueeScrollPolicy.EvaluateLoopOffset(plan, 0));
+    AssertEqual(plan.CycleDistance, MarqueeScrollPolicy.EvaluateLoopOffset(plan, plan.ScrollDurationSeconds));
+    double previous = -1.0;
+    for (int i = 0; i <= 20; i++)
+    {
+        double elapsed = plan.ScrollDurationSeconds * (i / 20.0);
+        double offset = MarqueeScrollPolicy.EvaluateLoopOffset(plan, elapsed);
+        Assert(offset >= previous, $"Offset moved backward at step {i}.");
+        previous = offset;
+    }
+
+    var atStart = MarqueeScrollPolicy.EvaluateEdgeFade(plan, 0);
+    AssertEqual(1.0, atStart.LeftEdgeAlpha);
+    AssertEqual(0.0, atStart.RightEdgeAlpha);
+
+    var midScroll = MarqueeScrollPolicy.EvaluateEdgeFade(plan, plan.FadeWidth + 10);
+    AssertEqual(0.0, midScroll.LeftEdgeAlpha);
+    AssertEqual(0.0, midScroll.RightEdgeAlpha);
+
+    var atEnd = MarqueeScrollPolicy.EvaluateEdgeFade(plan, plan.CycleDistance);
+    AssertEqual(1.0, atEnd.LeftEdgeAlpha);
+
+    var narrowPlan = MarqueeScrollPolicy.CreatePlan(120, 30, 12);
+    Assert(narrowPlan.FadeFraction <= MarqueeScrollPolicy.MaxSingleEdgeFadeRatio + 0.0001);
+
+    // Viewport-locked normalized gradient bounds for primary and secondary text copies
+    var primaryBounds = MarqueeScrollPolicy.ComputeBrushBounds(copyViewportX: -50, fullTextWidth: 340, viewportWidth: 200);
+    Assert(Math.Abs(primaryBounds.StartX - (50.0 / 340.0)) < 1e-9);
+    Assert(Math.Abs(primaryBounds.EndX - (250.0 / 340.0)) < 1e-9);
+    var secondaryBounds = MarqueeScrollPolicy.ComputeBrushBounds(copyViewportX: 175, fullTextWidth: 340, viewportWidth: 200);
+    Assert(Math.Abs(secondaryBounds.StartX - (-175.0 / 340.0)) < 1e-9);
+    Assert(Math.Abs(secondaryBounds.EndX - (25.0 / 340.0)) < 1e-9);
+
+    // Return plans: settled, rewind, and wrap-forward
+    var settledReturn = MarqueeScrollPolicy.CreateReturnPlan(plan, 0.2);
+    AssertEqual(0.0, settledReturn.DurationSeconds);
+
+    var rewindReturn = MarqueeScrollPolicy.CreateReturnPlan(plan, 80);
+    AssertEqual(0.0, rewindReturn.TargetOffset);
+    Assert(rewindReturn.DurationSeconds >= MarqueeScrollPolicy.MinReturnDurationSeconds);
+    Assert(MarqueeScrollPolicy.EvaluateReturnOffset(rewindReturn, rewindReturn.DurationSeconds * 0.5) < 40);
+    AssertEqual(0.0, MarqueeScrollPolicy.EvaluateReturnOffset(rewindReturn, rewindReturn.DurationSeconds));
+
+    var forwardReturn = MarqueeScrollPolicy.CreateReturnPlan(plan, 320);
+    AssertEqual(plan.CycleDistance, forwardReturn.TargetOffset);
+    Assert(MarqueeScrollPolicy.EvaluateReturnOffset(forwardReturn, forwardReturn.DurationSeconds * 0.5) > 350);
+    AssertEqual(plan.CycleDistance, MarqueeScrollPolicy.EvaluateReturnOffset(forwardReturn, forwardReturn.DurationSeconds));
+});
+
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
