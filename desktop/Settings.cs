@@ -130,6 +130,7 @@ public sealed partial class MainWindow
     private async Task OpenSettingsNetwork()
     {
         cachedNetworks = await host.Send<Network[]>(new { op = "networks" });
+        await EnsureSessionDeviceNameAsync(forceRefresh: true);
         settingsRoute = SettingsRoute.Network;
         RenderSettingsPage(animate: true, back: false);
         SetPage(SettingsView, back: false);
@@ -137,7 +138,7 @@ public sealed partial class MainWindow
 
     private async Task OpenSettingsAbout()
     {
-        await EnsureSessionDeviceNameAsync();
+        await EnsureSessionDeviceNameAsync(forceRefresh: true);
         settingsRoute = SettingsRoute.About;
         RenderSettingsPage(animate: true, back: false);
         SetPage(SettingsView, back: false);
@@ -211,31 +212,7 @@ public sealed partial class MainWindow
                 break;
 
             case SettingsRoute.Network:
-                var networkPicker = new ComboBox
-                {
-                    Width = layoutTier.IsCompactWidth ? double.NaN : (layoutTier.IsExpandedWidth ? 260 : 230),
-                    HorizontalAlignment = layoutTier.IsCompactWidth ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                networkPicker.ItemsSource = cachedNetworks;
-                networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
-                    ?? cachedNetworks.FirstOrDefault();
-                networkPicker.SelectionChanged += (_, _) =>
-                {
-                    if (networkPicker.SelectedItem is Network net && net.Ip != settings.Ip)
-                    {
-                        SaveSettings(settings with { Ip = net.Ip });
-                        Message(Loc.Get("DefaultNetworkSet", net.DisplayName));
-                    }
-                };
-                SettingsCards.Children.Add(ControlCard(
-                    Loc.Get("DefaultConnection"),
-                    Loc.Get("DefaultConnectionDesc"),
-                    networkPicker,
-                    stackInCompact: true));
-                SettingsCards.Children.Add(CautionCard(
-                    Loc.Get("CautionTitle"),
-                    Loc.Get("CautionBody")));
+                RenderNetworkSettings();
                 break;
 
             case SettingsRoute.Defaults:
@@ -271,6 +248,15 @@ public sealed partial class MainWindow
                 string status = await ExplorerMenu.SetEnabledAsync(on);
                 Message(status);
             }));
+        SettingsCards.Children.Add(ToggleCard(
+            Loc.Get("StartWithWindowsTitle"),
+            Loc.Get("StartWithWindowsDesc"),
+            Startup.Enabled,
+            on =>
+            {
+                string status = Startup.SetEnabled(on);
+                Message(status, on ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+            }));
         SettingsCards.Children.Add(AsyncToggleCard(
             Loc.Get("TurboModeTitle"),
             Loc.Get("TurboModeDesc"),
@@ -305,6 +291,227 @@ public sealed partial class MainWindow
             Loc.Get("LanguageDesc"),
             langPicker,
             stackInCompact: true));
+    }
+
+    private void RenderNetworkSettings()
+    {
+        bool compact = layoutTier.IsCompactWidth;
+        string initialName = sessionDeviceName ?? settings.DeviceName ?? "";
+        string committedText = initialName;
+        bool updating = false;
+
+        var modeLabel = new TextBlock
+        {
+            Text = settings.DeviceName != null ? Loc.Get("DeviceNameModeSaved") : Loc.Get("DeviceNameModeAuto"),
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Application.Current.Resources["SecondaryText"]
+        };
+
+        var nameTitleRow = new Grid { ColumnSpacing = 12 };
+        nameTitleRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        nameTitleRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        nameTitleRow.Children.Add(new TextBlock
+        {
+            Text = Loc.Get("DeviceNameTitle"),
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(modeLabel, 1);
+        nameTitleRow.Children.Add(modeLabel);
+
+        var nameTextStack = new StackPanel { Spacing = 2 };
+        nameTextStack.Children.Add(nameTitleRow);
+        nameTextStack.Children.Add(new TextBlock
+        {
+            Text = Loc.Get("DeviceNameDesc"),
+            Style = (Style)Application.Current.Resources["Hint"]
+        });
+
+        var nameBox = new TextBox
+        {
+            Text = initialName,
+            MaxLength = Preferences.MaxDeviceNameLength,
+            PlaceholderText = Loc.Get("DeviceNamePlaceholder"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(nameBox, Loc.Get("DeviceNameTitle"));
+
+        var saveBtn = new Button
+        {
+            Content = Loc.Get("Save"),
+            Style = (Style)Application.Current.Resources["Action"],
+            Height = 32,
+            Padding = compact ? new Thickness(12, 0, 12, 0) : new Thickness(14, 0, 14, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = false
+        };
+
+        var randomizeBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["Choice"],
+            Width = 36,
+            Height = 32,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = "\uE8B1", FontSize = 14 }
+        };
+        ToolTipService.SetToolTip(randomizeBtn, Loc.Get("RandomizeDeviceName"));
+        AutomationProperties.SetName(randomizeBtn, Loc.Get("RandomizeDeviceName"));
+
+        bool IsDirty() => !string.Equals(nameBox.Text.Trim(), committedText.Trim(), StringComparison.Ordinal);
+
+        async Task CommitCustomNameAsync()
+        {
+            if (updating || !IsDirty()) return;
+            updating = true;
+            saveBtn.IsEnabled = false;
+            randomizeBtn.IsEnabled = false;
+            nameBox.IsEnabled = false;
+            try
+            {
+                string? normalized = Preferences.NormalizeDeviceName(nameBox.Text);
+                if (normalized is null)
+                {
+                    host.ConfigureDeviceName(null);
+                    SaveSettings(settings with { DeviceName = null });
+                    var info = await host.Send<SessionInfo>(new { op = "randomizeDeviceName" });
+                    sessionDeviceName = info.DeviceName;
+                    committedText = info.DeviceName;
+                    nameBox.Text = info.DeviceName;
+                    modeLabel.Text = Loc.Get("DeviceNameModeAuto");
+                    Message(Loc.Get("DeviceNameResetAuto", info.DeviceName), InfoBarSeverity.Informational);
+                }
+                else
+                {
+                    var info = await host.Send<SessionInfo>(new { op = "setDeviceName", name = normalized });
+                    sessionDeviceName = info.DeviceName;
+                    host.ConfigureDeviceName(info.DeviceName);
+                    SaveSettings(settings with { DeviceName = info.DeviceName });
+                    committedText = info.DeviceName;
+                    nameBox.Text = info.DeviceName;
+                    modeLabel.Text = Loc.Get("DeviceNameModeSaved");
+                    Message(Loc.Get("DeviceNameUpdated", info.DeviceName));
+                }
+            }
+            catch (Exception ex)
+            {
+                nameBox.Text = committedText;
+                ShowError(ex);
+            }
+            finally
+            {
+                updating = false;
+                nameBox.IsEnabled = true;
+                randomizeBtn.IsEnabled = true;
+                saveBtn.IsEnabled = IsDirty();
+            }
+        }
+
+        async Task RandomizeNameAsync()
+        {
+            if (updating) return;
+            updating = true;
+            saveBtn.IsEnabled = false;
+            randomizeBtn.IsEnabled = false;
+            nameBox.IsEnabled = false;
+            try
+            {
+                var info = await host.Send<SessionInfo>(new { op = "randomizeDeviceName" });
+                sessionDeviceName = info.DeviceName;
+                host.ConfigureDeviceName(info.DeviceName);
+                SaveSettings(settings with { DeviceName = info.DeviceName });
+                committedText = info.DeviceName;
+                nameBox.Text = info.DeviceName;
+                modeLabel.Text = Loc.Get("DeviceNameModeSaved");
+                Message(Loc.Get("DeviceNameUpdated", info.DeviceName));
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex);
+            }
+            finally
+            {
+                updating = false;
+                nameBox.IsEnabled = true;
+                randomizeBtn.IsEnabled = true;
+                saveBtn.IsEnabled = IsDirty();
+            }
+        }
+
+        nameBox.TextChanged += (_, _) => saveBtn.IsEnabled = !updating && IsDirty();
+        nameBox.KeyDown += async (_, args) =>
+        {
+            if (args.Key == Windows.System.VirtualKey.Enter)
+            {
+                args.Handled = true;
+                await CommitCustomNameAsync();
+            }
+            else if (args.Key == Windows.System.VirtualKey.Escape)
+            {
+                args.Handled = true;
+                nameBox.Text = committedText;
+                saveBtn.IsEnabled = false;
+            }
+        };
+        nameBox.LostFocus += async (_, _) =>
+        {
+            var focused = Root.XamlRoot is { } xamlRoot ? FocusManager.GetFocusedElement(xamlRoot) : null;
+            if (ReferenceEquals(focused, randomizeBtn) || ReferenceEquals(focused, saveBtn))
+                return;
+            await CommitCustomNameAsync();
+        };
+        saveBtn.Click += async (_, _) => await CommitCustomNameAsync();
+        randomizeBtn.Click += async (_, _) => await RandomizeNameAsync();
+
+        var inputGrid = new Grid { ColumnSpacing = 8 };
+        inputGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        inputGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        inputGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(nameBox, 0);
+        Grid.SetColumn(saveBtn, 1);
+        Grid.SetColumn(randomizeBtn, 2);
+        inputGrid.Children.Add(nameBox);
+        inputGrid.Children.Add(saveBtn);
+        inputGrid.Children.Add(randomizeBtn);
+
+        var nameCardStack = new StackPanel { Spacing = 10 };
+        nameCardStack.Children.Add(nameTextStack);
+        nameCardStack.Children.Add(inputGrid);
+
+        SettingsCards.Children.Add(new Border
+        {
+            Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            Padding = SettingsCardPadding(),
+            Child = nameCardStack
+        });
+
+        var networkPicker = new ComboBox
+        {
+            Width = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 260 : 230),
+            HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        networkPicker.ItemsSource = cachedNetworks;
+        networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
+            ?? cachedNetworks.FirstOrDefault();
+        networkPicker.SelectionChanged += (_, _) =>
+        {
+            if (networkPicker.SelectedItem is Network net && net.Ip != settings.Ip)
+            {
+                SaveSettings(settings with { Ip = net.Ip });
+                Message(Loc.Get("DefaultNetworkSet", net.DisplayName));
+            }
+        };
+        SettingsCards.Children.Add(ControlCard(
+            Loc.Get("DefaultConnection"),
+            Loc.Get("DefaultConnectionDesc"),
+            networkPicker,
+            stackInCompact: true));
+        SettingsCards.Children.Add(CautionCard(
+            Loc.Get("CautionTitle"),
+            Loc.Get("CautionBody")));
     }
 
     private void RenderAppearanceSettings()

@@ -650,3 +650,84 @@ fn localsend_push_receive_and_batch_work_cleanly() {
     assert_eq!(host.execute(json!({"op":"list"})), json!([]));
     host.close_pipe();
 }
+
+#[test]
+fn device_name_can_be_customized_randomized_and_live_updated() {
+    let dir = tempfile::TempDir::with_prefix("clutch").unwrap();
+    fs::write(dir.path().join("note.txt"), b"hi").unwrap();
+    let mut host = Host::start();
+
+    let initial = host.execute(json!({"op": "sessionInfo"}))["deviceName"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Reject blank and overly long device names without changing state.
+    assert_eq!(
+        host.send(json!({"op": "setDeviceName", "name": "   \t\n  "}))["ok"],
+        false
+    );
+    assert_eq!(
+        host.send(json!({"op": "setDeviceName", "name": "x".repeat(65)}))["ok"],
+        false
+    );
+    assert_eq!(
+        host.execute(json!({"op": "sessionInfo"}))["deviceName"]
+            .as_str()
+            .unwrap(),
+        initial
+    );
+
+    // Create an active LocalSend share, then rename live and verify immediate propagation.
+    let share = host.execute(json!({
+        "op":"create", "ip":"127.0.0.1", "path":dir.path(), "minutes":15,
+        "access":"read", "protect":false, "localSend":true, "confirmDrive":false
+    }));
+    let share_id = share["id"].as_str().unwrap();
+    let ls_addr: SocketAddr = share["localSendAddr"].as_str().unwrap().parse().unwrap();
+
+    let updated = host.execute(json!({
+        "op": "setDeviceName",
+        "name": "  Studio\tWorkstation  "
+    }));
+    assert_eq!(updated["deviceName"], "Studio Workstation");
+    assert_eq!(
+        host.execute(json!({"op": "sessionInfo"}))["deviceName"],
+        "Studio Workstation"
+    );
+
+    let (status, info_bytes) = tls_request(ls_addr, "GET", "/api/localsend/v2/info", b"");
+    assert_eq!(status, 200);
+    let info: Value = serde_json::from_slice(&info_bytes).unwrap();
+    assert_eq!(info["alias"], "Studio Workstation");
+
+    let snap = host.execute(json!({"op": "localSendDevices", "id": share_id, "refresh": false}));
+    assert_eq!(snap["alias"], "Studio Workstation");
+
+    let list = host.execute(json!({"op": "list"}));
+    assert_eq!(list[0]["localSendAlias"], "Studio Workstation");
+
+    // Randomize device name produces a distinct dictionary name ending with "Clutch" and updates live.
+    let randomized = host.execute(json!({"op": "randomizeDeviceName"}))["deviceName"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(randomized, "Studio Workstation");
+    let parts: Vec<&str> = randomized.split(' ').collect();
+    assert_eq!(parts.len(), 3, "unexpected randomized name: {randomized}");
+    assert_eq!(parts[2], "Clutch");
+
+    let (status, info_bytes2) = tls_request(ls_addr, "GET", "/api/localsend/v2/info", b"");
+    assert_eq!(status, 200);
+    let info2: Value = serde_json::from_slice(&info_bytes2).unwrap();
+    assert_eq!(info2["alias"], randomized);
+
+    let randomized2 = host.execute(json!({"op": "randomizeDeviceName"}))["deviceName"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(randomized2, randomized);
+
+    host.execute(json!({"op":"stopAll"}));
+    host.close_pipe();
+}

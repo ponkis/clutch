@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace Clutch;
@@ -41,8 +42,10 @@ internal sealed record Preferences(
     bool Animations = true,
     bool ShowStatusBar = true,
     int? WindowWidth = null,
-    int? WindowHeight = null)
+    int? WindowHeight = null,
+    string? DeviceName = null)
 {
+    public const int MaxDeviceNameLength = 64;
     public static string SettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch");
 
@@ -93,6 +96,32 @@ internal sealed record Preferences(
     public static string NormalizeLanguage(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "en" : value.Trim();
 
+    public static string? NormalizeDeviceName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var sb = new StringBuilder(Math.Min(value.Length, MaxDeviceNameLength));
+        int runes = 0;
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (rune.Value is '\r' or '\n' or '\t')
+            {
+                if (sb.Length == 0) continue;
+                if (runes >= MaxDeviceNameLength) break;
+                sb.Append(' ');
+                runes++;
+            }
+            else if (!Rune.IsControl(rune))
+            {
+                if (sb.Length == 0 && Rune.IsWhiteSpace(rune)) continue;
+                if (runes >= MaxDeviceNameLength) break;
+                sb.Append(rune.ToString());
+                runes++;
+            }
+        }
+        string result = sb.ToString().Trim();
+        return result.Length == 0 ? null : result;
+    }
+
     public Preferences Normalized()
     {
         string? hex = AccentPalette.NormalizeHex(AccentColor);
@@ -112,7 +141,8 @@ internal sealed record Preferences(
             Animations,
             ShowStatusBar,
             winW,
-            winH);
+            winH,
+            NormalizeDeviceName(DeviceName));
     }
 
     public static Preferences Read(string? path = null)

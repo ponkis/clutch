@@ -367,6 +367,11 @@ public sealed partial class MainWindow
 
     private void RenderLocalSendSnapshot(LocalSendSnapshot snap)
     {
+        if (!string.IsNullOrWhiteSpace(snap.Alias))
+        {
+            sessionDeviceName = snap.Alias;
+            LocalSendStatusTitle.Text = Loc.Get("LocalSendVisibleAs", snap.Alias);
+        }
         var transfer = snap.Transfer;
         bool activeTransfer = transfer.Status is "waiting" or "sending";
         LocalSendTransferCard.Visibility = When(activeTransfer);

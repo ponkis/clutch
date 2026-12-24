@@ -134,6 +134,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(true, fresh.ShowStatusBar);
     AssertEqual(null, fresh.WindowWidth);
     AssertEqual(null, fresh.WindowHeight);
+    AssertEqual(null, fresh.DeviceName);
 
     // Older settings.json lacking Theme, AccentMode, Language, Animations
     var migrated = Preferences.Parse("""
@@ -149,22 +150,29 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual("en", migrated.Language);
     AssertEqual(true, migrated.Animations, "Missing Animations field must default to true");
     AssertEqual(true, migrated.ShowStatusBar, "Missing ShowStatusBar field must default to true");
+    AssertEqual(null, migrated.DeviceName, "Missing DeviceName field must default to null");
     AssertEqual(true, migrated.For(ShareCategory.Folder).LocalSend, "Legacy Smb flag should migrate to LocalSend");
 
-    // Invalid theme/color/window-size values normalize cleanly
+    // Invalid theme/color/window-size/device-name values normalize cleanly
     var sanitized = new Preferences(
         Theme: "neon",
         AccentMode: "custom",
         AccentColor: "not-a-hex",
         Animations: false,
         WindowWidth: 100,
-        WindowHeight: 4000).Normalized();
+        WindowHeight: 4000,
+        DeviceName: "   \t\r\n  ").Normalized();
     AssertEqual("system", sanitized.Theme);
     AssertEqual("system", sanitized.AccentMode, "Custom mode without valid hex must fall back to system");
     AssertEqual(null, sanitized.AccentColor);
     AssertEqual(false, sanitized.Animations);
     AssertEqual(WindowSizing.MinWidthDip, sanitized.WindowWidth, "Too-small width should clamp to MinWidthDip");
     AssertEqual(WindowSizing.MaxHeightDip, sanitized.WindowHeight, "Too-large height should clamp to MaxHeightDip");
+    AssertEqual(null, sanitized.DeviceName, "Blank device name should normalize to null");
+
+    AssertEqual("Studio PC", Preferences.NormalizeDeviceName("  Studio\tPC\r\n\0 "));
+    AssertEqual(new string('a', Preferences.MaxDeviceNameLength),
+        Preferences.NormalizeDeviceName(new string('a', Preferences.MaxDeviceNameLength + 12)));
 
     var partialWindowSize = new Preferences(WindowWidth: 700, WindowHeight: 0).Normalized();
     AssertEqual(null, partialWindowSize.WindowWidth, "Partial/invalid window size must clear both dimensions");
@@ -183,7 +191,8 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
             Animations: false,
             ShowStatusBar: false,
             WindowWidth: 740,
-            WindowHeight: 780);
+            WindowHeight: 780,
+            DeviceName: "  Studio PC  ");
         saved.Save(tempFile);
         var loaded = Preferences.Read(tempFile);
         AssertEqual("dark", loaded.Theme);
@@ -194,6 +203,7 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
         AssertEqual(false, loaded.ShowStatusBar);
         AssertEqual(740, loaded.WindowWidth);
         AssertEqual(780, loaded.WindowHeight);
+        AssertEqual("Studio PC", loaded.DeviceName);
     }
     finally
     {
@@ -295,6 +305,33 @@ Test("WindowSizing bounds, DPI scaling, work-area capping, and responsive breakp
     var expanded = WindowSizing.ClassifyTier(806, 853);
     AssertEqual(WidthTier.Expanded, expanded.Width);
     AssertEqual(HeightTier.Tall, expanded.Height);
+});
+
+Test("StartupPolicy command formatting, executable matching, and StartupApproved decoding", () =>
+{
+    string exe = @"C:\Program Files\Clutch\Clutch.exe";
+    string cmd = StartupPolicy.FormatRunCommand(exe);
+    AssertEqual($"\"{exe}\" --startup", cmd);
+    AssertEqual(exe, StartupPolicy.ExtractExecutablePath(cmd));
+    AssertEqual(@"C:\Clutch\Clutch.exe", StartupPolicy.ExtractExecutablePath(@"C:\Clutch\Clutch.exe --startup"));
+    AssertEqual(null, StartupPolicy.ExtractExecutablePath("   "));
+    AssertEqual(null, StartupPolicy.ExtractExecutablePath("\"unterminated"));
+
+    Assert(StartupPolicy.MatchesExecutable(cmd, @"c:\program files\clutch\clutch.exe"), "Matching should be case-insensitive");
+    Assert(!StartupPolicy.MatchesExecutable(cmd, @"D:\Portable\Clutch\Clutch.exe"), "Moved executable should not match");
+    Assert(!StartupPolicy.MatchesExecutable(null, exe));
+
+    Assert(StartupPolicy.IsApproved(null), "Missing StartupApproved entry means approved");
+    Assert(StartupPolicy.IsApproved([]), "Empty StartupApproved entry means approved");
+    Assert(StartupPolicy.IsApproved([0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x02 means enabled");
+    Assert(StartupPolicy.IsApproved([0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x06 means enabled");
+    Assert(!StartupPolicy.IsApproved([0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x03 means disabled in Task Manager");
+    Assert(!StartupPolicy.IsApproved([0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x07 means disabled");
+
+    Assert(StartupPolicy.IsStartupLaunch(["--startup"]));
+    Assert(StartupPolicy.IsStartupLaunch(["--STARTUP"]));
+    Assert(!StartupPolicy.IsStartupLaunch(["--share", @"C:\Photos"]));
+    Assert(!StartupPolicy.IsStartupLaunch([]));
 });
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");

@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_FRAMECHANGED = 0x0020;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    private const int SW_SHOWMINNOACTIVE = 7;
 
     private static readonly string[] CustomAccentColorKeys =
     [
@@ -204,7 +205,7 @@ public sealed partial class MainWindow : Window
     private uint lastDpi;
     private WindowSizeDip currentWindowDip;
     private ResponsiveLayoutTier layoutTier = new(WidthTier.Medium, HeightTier.Medium);
-    private bool layoutApplied, applyingWindowBounds, windowSizeDirty;
+    private bool layoutApplied, applyingWindowBounds, windowSizeDirty, pendingStartupActivation;
     private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance;
 
     private bool AnimationsEnabled => settings.Animations;
@@ -217,6 +218,8 @@ public sealed partial class MainWindow : Window
     private static extern bool GetMonitorInfo(nint hMonitor, ref MONITORINFO lpmi);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint window, int cmdShow);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
@@ -233,6 +236,8 @@ public sealed partial class MainWindow : Window
     internal MainWindow(Preferences? initialPreferences = null)
     {
         settings = (initialPreferences ?? Preferences.Read()).Normalized();
+        sessionDeviceName = settings.DeviceName;
+        host.ConfigureDeviceName(settings.DeviceName);
         if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var bootRgb))
             WriteAccentOverridesToDictionary(Application.Current.Resources, AccentPalette.ComputeRamp(bootRgb));
         InitializeComponent();
@@ -300,6 +305,14 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Changed += (_, args) =>
         {
+            if (pendingStartupActivation
+                && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Minimized })
+            {
+                pendingStartupActivation = false;
+                Activate();
+                UpdateResponsiveLayout(force: true);
+                ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+            }
             uint dpi = WindowSizing.NormalizeDpi(GetDpiForWindow(hwnd));
             if (dpi != lastDpi)
             {
@@ -1300,8 +1313,18 @@ public sealed partial class MainWindow : Window
         _ = host.SyncLocaleAsync();
     }
 
-    internal async void Present(string[]? paths)
+    internal async void Present(string[]? paths, bool startMinimized = false)
     {
+        if (startMinimized && (paths == null || paths.Length == 0))
+        {
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            pendingStartupActivation = true;
+            if (asking || busy) return;
+            await Run(ShowHome);
+            return;
+        }
+
+        pendingStartupActivation = false;
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         Activate();
@@ -1779,9 +1802,9 @@ public sealed partial class MainWindow : Window
         await Refresh(force: true);
     }
 
-    private async Task EnsureSessionDeviceNameAsync()
+    private async Task EnsureSessionDeviceNameAsync(bool forceRefresh = false)
     {
-        if (!string.IsNullOrEmpty(sessionDeviceName)) return;
+        if (!forceRefresh && !string.IsNullOrEmpty(sessionDeviceName)) return;
         try
         {
             var info = await host.Send<SessionInfo>(new { op = "sessionInfo" });

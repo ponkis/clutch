@@ -35,7 +35,7 @@ use std::{
     convert::Infallible,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket},
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, RwLock as StdRwLock, atomic::Ordering},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -350,7 +350,7 @@ fn bind_multicast(ip: Ipv4Addr) -> io::Result<UdpSocket> {
 
 pub struct LocalSendHandle {
     pub addr: SocketAddr,
-    pub alias: String,
+    alias: Arc<StdRwLock<String>>,
     pub fingerprint: String,
     ip: Ipv4Addr,
     connector: TlsConnector,
@@ -370,7 +370,7 @@ pub struct BoundLocalSend {
 }
 
 impl BoundLocalSend {
-    pub async fn bind(ip: Ipv4Addr, alias: String) -> Result<Self, &'static str> {
+    pub async fn bind(ip: Ipv4Addr, alias: Arc<StdRwLock<String>>) -> Result<Self, &'static str> {
         let (acceptor, connector, fingerprint) = generate_tls(ip)?;
         let listener = match TcpListener::bind((ip, DEFAULT_PORT)).await {
             Ok(l) => l,
@@ -417,9 +417,20 @@ impl BoundLocalSend {
 }
 
 impl LocalSendHandle {
+    pub fn alias(&self) -> String {
+        self.alias
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| "Clutch".to_owned())
+    }
+
+    pub fn reannounce(&self) {
+        let _ = self.announce_tx.try_send(());
+    }
+
     fn announce_dto(&self, announce: Option<bool>) -> DeviceDto {
         DeviceDto {
-            alias: self.alias.clone(),
+            alias: self.alias(),
             version: "2.1".to_owned(),
             device_model: Some("Windows".to_owned()),
             device_type: Some("desktop".to_owned()),
@@ -433,7 +444,7 @@ impl LocalSendHandle {
 
     fn info_dto(&self) -> DeviceDto {
         DeviceDto {
-            alias: self.alias.clone(),
+            alias: self.alias(),
             version: "2.1".to_owned(),
             device_model: Some("Windows".to_owned()),
             device_type: Some("desktop".to_owned()),
@@ -453,7 +464,7 @@ impl LocalSendHandle {
         peers.sort_by_key(|a| a.alias.to_lowercase());
         let transfer = self.transfer.read().await.to_json();
         json!({
-            "alias": self.alias,
+            "alias": self.alias(),
             "addr": self.addr.to_string(),
             "port": self.addr.port(),
             "devices": peers.into_iter().map(|p| p.to_json()).collect::<Vec<_>>(),

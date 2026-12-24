@@ -1,4 +1,6 @@
-//! Dictionary-based random session device names ending with "Clutch".
+//! Dictionary-based random device names ending with "Clutch" and custom device name normalization.
+
+pub const MAX_DEVICE_NAME_CHARS: usize = 64;
 
 const ADJECTIVES: &[&str] = &[
     "Amber", "Arctic", "Autumn", "Azure", "Bold", "Breezy", "Bright", "Brisk", "Calm", "Cedar",
@@ -119,6 +121,37 @@ pub fn generate_device_name() -> String {
     format!("{adj} {noun} Clutch")
 }
 
+/// Generates a random device name that differs from `current` (case-insensitive).
+pub fn generate_different_device_name(current: &str) -> String {
+    for _ in 0..16 {
+        let candidate = generate_device_name();
+        if !candidate.eq_ignore_ascii_case(current.trim()) {
+            return candidate;
+        }
+    }
+    generate_device_name()
+}
+
+/// Validates and normalizes a user-supplied device name for LocalSend announcements.
+pub fn normalize_device_name(raw: &str) -> Result<String, &'static str> {
+    let mut cleaned = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\r' | '\n' | '\t') {
+            cleaned.push(' ');
+        } else if !ch.is_control() {
+            cleaned.push(ch);
+        }
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return Err("Device name cannot be empty.");
+    }
+    if trimmed.chars().count() > MAX_DEVICE_NAME_CHARS {
+        return Err("Device name must be 64 characters or fewer.");
+    }
+    Ok(trimmed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +170,32 @@ mod tests {
             seen.insert(name);
         }
         assert!(seen.len() > 10, "expected variety in generated names");
+    }
+
+    #[test]
+    fn generate_different_avoids_current_name() {
+        let current = generate_device_name();
+        for _ in 0..20 {
+            let next = generate_different_device_name(&current);
+            assert!(!next.eq_ignore_ascii_case(&current));
+        }
+    }
+
+    #[test]
+    fn normalize_device_name_trims_sanitizes_and_validates() {
+        assert_eq!(
+            normalize_device_name("  Alex's Desktop  ").unwrap(),
+            "Alex's Desktop"
+        );
+        assert_eq!(
+            normalize_device_name("Studio\tPC\r\n\x00").unwrap(),
+            "Studio PC"
+        );
+        assert!(normalize_device_name("   \t\r\n  ").is_err());
+        assert!(normalize_device_name("\x00\x07").is_err());
+        let exact = "a".repeat(MAX_DEVICE_NAME_CHARS);
+        assert_eq!(normalize_device_name(&exact).unwrap(), exact);
+        let too_long = "a".repeat(MAX_DEVICE_NAME_CHARS + 1);
+        assert!(normalize_device_name(&too_long).is_err());
     }
 }

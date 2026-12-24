@@ -10,9 +10,11 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
-    private static string[]? ParseLaunchArgs()
+    private static string[]? ParseLaunchArgs(string[] rawArgs)
     {
-        var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        var args = rawArgs
+            .Where(a => !string.Equals(a, StartupPolicy.StartupArg, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
         return args switch
         {
             ["--explorer", .. var values] when values.Length > 0 => values
@@ -50,7 +52,9 @@ public partial class App : Application
             var prefs = Preferences.Read();
             Loc.Initialize(prefs.Language, overrides: Loc.UserDirectory);
 
-            string[]? paths = ParseLaunchArgs();
+            var rawArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            bool startMinimized = StartupPolicy.IsStartupLaunch(rawArgs);
+            string[]? paths = ParseLaunchArgs(rawArgs);
             var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             if (!activation.Start(paths, next => queue.TryEnqueue(() => window?.Present(next))))
             {
@@ -59,7 +63,7 @@ public partial class App : Application
             }
             window = new MainWindow(prefs);
             window.Closed += (_, _) => activation.Dispose();
-            window.Present(paths);
+            window.Present(paths, startMinimized: startMinimized && paths is null);
         }
         catch (Exception ex)
         {
