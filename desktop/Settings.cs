@@ -22,19 +22,22 @@ internal sealed class BreadcrumbLink : ContentControl
     private readonly Action onClick;
     private readonly TextBlock label;
 
-    public BreadcrumbLink(string text, Action onClick)
+    public BreadcrumbLink(string text, Action onClick, double fontSize = 26)
     {
         this.onClick = onClick;
         IsTabStop = true;
         UseSystemFocusVisuals = true;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
         AutomationProperties.SetName(this, text);
+        ToolTipService.SetToolTip(this, text);
 
         label = new TextBlock
         {
             Text = text,
-            FontSize = 26,
+            FontSize = fontSize,
             FontWeight = FontWeights.SemiBold,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["SecondaryText"]
         };
@@ -208,7 +211,12 @@ public sealed partial class MainWindow
                 break;
 
             case SettingsRoute.Network:
-                var networkPicker = new ComboBox { Width = 230, VerticalAlignment = VerticalAlignment.Center };
+                var networkPicker = new ComboBox
+                {
+                    Width = layoutTier.IsCompactWidth ? double.NaN : (layoutTier.IsExpandedWidth ? 260 : 230),
+                    HorizontalAlignment = layoutTier.IsCompactWidth ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
                 networkPicker.ItemsSource = cachedNetworks;
                 networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
                     ?? cachedNetworks.FirstOrDefault();
@@ -223,7 +231,8 @@ public sealed partial class MainWindow
                 SettingsCards.Children.Add(ControlCard(
                     Loc.Get("DefaultConnection"),
                     Loc.Get("DefaultConnectionDesc"),
-                    networkPicker));
+                    networkPicker,
+                    stackInCompact: true));
                 SettingsCards.Children.Add(CautionCard(
                     Loc.Get("CautionTitle"),
                     Loc.Get("CautionBody")));
@@ -271,10 +280,12 @@ public sealed partial class MainWindow
             on => SetTurboEnabledAsync(on, syncSettingsPage: false)));
 
         // Language picker + Open translations folder button
+        bool compact = layoutTier.IsCompactWidth;
         var languages = Loc.Languages;
         var langPicker = new ComboBox
         {
-            Width = 190,
+            Width = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 220 : 190),
+            HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             ItemsSource = languages,
             SelectedItem = languages.FirstOrDefault(l => string.Equals(l.Code, Loc.CurrentCode, StringComparison.OrdinalIgnoreCase))
@@ -318,21 +329,30 @@ public sealed partial class MainWindow
         };
 
         var langStack = new StackPanel { Spacing = 10 };
-        var topRow = new Grid { ColumnSpacing = 16 };
-        topRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        topRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = Loc.Get("LanguageTitle"), FontWeight = FontWeights.SemiBold, FontSize = 14 });
         text.Children.Add(new TextBlock { Text = Loc.Get("LanguageDesc"), Style = (Style)Application.Current.Resources["Hint"] });
-        Grid.SetColumn(langPicker, 1);
-        topRow.Children.Add(text);
-        topRow.Children.Add(langPicker);
-        langStack.Children.Add(topRow);
+        if (compact)
+        {
+            langStack.Children.Add(text);
+            langStack.Children.Add(langPicker);
+        }
+        else
+        {
+            var topRow = new Grid { ColumnSpacing = 16 };
+            topRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            topRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(langPicker, 1);
+            topRow.Children.Add(text);
+            topRow.Children.Add(langPicker);
+            langStack.Children.Add(topRow);
+        }
         langStack.Children.Add(openFolderBtn);
 
         SettingsCards.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            Padding = SettingsCardPadding(),
             Child = langStack
         });
     }
@@ -386,6 +406,7 @@ public sealed partial class MainWindow
         SettingsCards.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            Padding = SettingsCardPadding(),
             Child = themeCardStack
         });
 
@@ -492,29 +513,48 @@ public sealed partial class MainWindow
         else
         {
             customBtnContent.Children.Add(new FontIcon { Glyph = "\uE790", FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
-            customBtnContent.Children.Add(new TextBlock { Text = Loc.Get("AccentPickColor"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+            customBtnContent.Children.Add(new TextBlock
+            {
+                Text = Loc.Get("AccentPickColor"),
+                FontSize = 12.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
         }
 
+        bool compact = layoutTier.IsCompactWidth;
         var customPickerBtn = new Button
         {
             Style = (Style)Application.Current.Resources[isCustomNonPreset ? "Action" : "Choice"],
             Padding = new Thickness(12, 6, 12, 6),
+            HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             Content = customBtnContent,
             Flyout = pickerFlyout
         };
 
-        var colorRow = new Grid { ColumnSpacing = 10 };
-        colorRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        colorRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Grid.SetColumn(customPickerBtn, 1);
-        colorRow.Children.Add(swatchPanel);
-        colorRow.Children.Add(customPickerBtn);
-        accentCardStack.Children.Add(colorRow);
+        if (compact)
+        {
+            var colorStack = new StackPanel { Spacing = 10 };
+            colorStack.Children.Add(swatchPanel);
+            colorStack.Children.Add(customPickerBtn);
+            accentCardStack.Children.Add(colorStack);
+        }
+        else
+        {
+            var colorRow = new Grid { ColumnSpacing = 10 };
+            colorRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            colorRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(customPickerBtn, 1);
+            colorRow.Children.Add(swatchPanel);
+            colorRow.Children.Add(customPickerBtn);
+            accentCardStack.Children.Add(colorRow);
+        }
 
         SettingsCards.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["SettingsCardBorder"],
+            Padding = SettingsCardPadding(),
             Child = accentCardStack
         });
 
@@ -635,10 +675,11 @@ public sealed partial class MainWindow
             Style = (Style)Application.Current.Resources["Hint"]
         });
 
+        bool compact = layoutTier.IsCompactWidth;
         SettingsCards.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["SettingsCardBorder"],
-            Padding = new Thickness(18, 16, 18, 16),
+            Padding = compact ? new Thickness(14, 13, 14, 13) : new Thickness(18, 16, 18, 16),
             Child = heroBody
         });
 
@@ -674,6 +715,7 @@ public sealed partial class MainWindow
         {
             Style = (Style)Application.Current.Resources["Choice"],
             Padding = new Thickness(12, 6, 12, 6),
+            HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             Content = new StackPanel
             {
@@ -698,7 +740,8 @@ public sealed partial class MainWindow
         SettingsCards.Children.Add(ControlCard(
             Loc.Get("AboutSettingsFolder"),
             Loc.Get("AboutSettingsFolderDesc"),
-            openSettingsBtn));
+            openSettingsBtn,
+            stackInCompact: true));
 
         // 4. Credits & external links card
         var creditsStack = new StackPanel { Spacing = 10 };
@@ -738,16 +781,20 @@ public sealed partial class MainWindow
         SettingsCards.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["SettingsCardBorder"],
-            Padding = new Thickness(18, 15, 18, 15),
+            Padding = compact ? new Thickness(14, 12, 14, 12) : new Thickness(18, 15, 18, 15),
             Child = creditsStack
         });
     }
 
-    private static Grid AboutInfoRow(string label, string? subtitle, string value, bool monospace)
+    private Grid AboutInfoRow(string label, string? subtitle, string value, bool monospace)
     {
-        var grid = new Grid { Padding = new Thickness(18, 12, 18, 12), ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        bool compact = layoutTier.IsCompactWidth;
+        var grid = new Grid
+        {
+            Padding = compact ? new Thickness(14, 10, 14, 10) : new Thickness(18, 12, 18, 12),
+            ColumnSpacing = 12,
+            RowSpacing = 3
+        };
 
         var left = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
@@ -759,13 +806,27 @@ public sealed partial class MainWindow
             Text = value,
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
             Style = (Style)Application.Current.Resources["SecondaryText"],
             IsTextSelectionEnabled = true
         };
         if (monospace)
             right.FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace");
 
-        Grid.SetColumn(right, 1);
+        if (compact)
+        {
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            Grid.SetRow(right, 1);
+        }
+        else
+        {
+            grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            right.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(right, 1);
+        }
+
         grid.Children.Add(left);
         grid.Children.Add(right);
         return grid;
@@ -839,11 +900,14 @@ public sealed partial class MainWindow
         var current = settings.For(category);
         bool allowWrite = ShareCategories.SupportsWrite(category);
         bool allowLocalSend = ShareCategories.SupportsLocalSend(category);
+        bool compact = layoutTier.IsCompactWidth;
+        double pickerWidth = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 200 : 170);
 
         int durationIndex = Array.IndexOf(Durations, current.Minutes);
         var expiryPicker = new ComboBox
         {
-            Width = 170,
+            Width = pickerWidth,
+            HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             ItemsSource = GetDurationLabels(),
             SelectedIndex = durationIndex < 0 ? 3 : durationIndex
@@ -857,13 +921,15 @@ public sealed partial class MainWindow
         SettingsCards.Children.Add(ControlCard(
             Loc.Get("ExpiresIn"),
             Loc.Get("CategoryExpiryHint", ShareCategories.Title(category).ToLowerInvariant()),
-            expiryPicker));
+            expiryPicker,
+            stackInCompact: true));
 
         if (allowWrite)
         {
             var permPicker = new ComboBox
             {
-                Width = 170,
+                Width = pickerWidth,
+                HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
                 ItemsSource = GetPermissionLabels(),
                 SelectedIndex = current.Access == "readwrite" ? 1 : 0
@@ -878,7 +944,8 @@ public sealed partial class MainWindow
             SettingsCards.Children.Add(ControlCard(
                 Loc.Get("Permissions"),
                 Loc.Get("PermissionsSettingsHint"),
-                permPicker));
+                permPicker,
+                stackInCompact: true));
         }
 
         SettingsCards.Children.Add(ToggleCard(
@@ -931,9 +998,14 @@ public sealed partial class MainWindow
         return $"{dur} · {perm}{extras}";
     }
 
-    private static Button NavCard(string glyph, string title, string description, Action onClick)
+    private Thickness SettingsCardPadding() => layoutTier.IsCompactWidth
+        ? new Thickness(14, 11, 14, 11)
+        : new Thickness(18, 14, 18, 14);
+
+    private Button NavCard(string glyph, string title, string description, Action onClick)
     {
-        var grid = new Grid { ColumnSpacing = 16 };
+        bool compact = layoutTier.IsCompactWidth;
+        var grid = new Grid { ColumnSpacing = compact ? 12 : 16 };
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(24) });
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -965,6 +1037,7 @@ public sealed partial class MainWindow
         var button = new Button
         {
             Style = (Style)Application.Current.Resources["SettingsNavButton"],
+            Padding = compact ? new Thickness(14, 12, 14, 12) : new Thickness(18, 15, 18, 15),
             Content = grid
         };
         button.Click += (_, _) => onClick();
@@ -1031,28 +1104,41 @@ public sealed partial class MainWindow
         return ControlCard(title, description, right);
     }
 
-    private static Border ControlCard(string title, string description, FrameworkElement control)
+    private Border ControlCard(string title, string description, FrameworkElement control, bool stackInCompact = false)
     {
-        var grid = new Grid { ColumnSpacing = 16 };
-        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-
+        bool compact = layoutTier.IsCompactWidth;
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14 });
         text.Children.Add(new TextBlock { Text = description, Style = (Style)Application.Current.Resources["Hint"] });
 
-        Grid.SetColumn(control, 1);
-        grid.Children.Add(text);
-        grid.Children.Add(control);
+        UIElement body;
+        if (stackInCompact && compact)
+        {
+            var stack = new StackPanel { Spacing = 8 };
+            stack.Children.Add(text);
+            stack.Children.Add(control);
+            body = stack;
+        }
+        else
+        {
+            var grid = new Grid { ColumnSpacing = compact ? 12 : 16 };
+            grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(control, 1);
+            grid.Children.Add(text);
+            grid.Children.Add(control);
+            body = grid;
+        }
 
         return new Border
         {
             Style = (Style)Application.Current.Resources["SettingsCardBorder"],
-            Child = grid
+            Padding = SettingsCardPadding(),
+            Child = body
         };
     }
 
-    private static Border CautionCard(string title, string description)
+    private Border CautionCard(string title, string description)
     {
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -1074,6 +1160,7 @@ public sealed partial class MainWindow
         return new Border
         {
             Style = (Style)Application.Current.Resources["CautionCardBorder"],
+            Padding = layoutTier.IsCompactWidth ? new Thickness(13, 11, 13, 11) : new Thickness(16, 13, 16, 13),
             Child = grid
         };
     }

@@ -39,7 +39,9 @@ internal sealed record Preferences(
     string? AccentColor = null,
     string Language = "en",
     bool Animations = true,
-    bool ShowStatusBar = true)
+    bool ShowStatusBar = true,
+    int? WindowWidth = null,
+    int? WindowHeight = null)
 {
     public static string SettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch");
@@ -94,6 +96,7 @@ internal sealed record Preferences(
     public Preferences Normalized()
     {
         string? hex = AccentPalette.NormalizeHex(AccentColor);
+        var (winW, winH) = WindowSizing.NormalizeSavedDip(WindowWidth, WindowHeight);
         return new(
             Turbo,
             Ip,
@@ -107,7 +110,9 @@ internal sealed record Preferences(
             hex,
             NormalizeLanguage(Language),
             Animations,
-            ShowStatusBar);
+            ShowStatusBar,
+            winW,
+            winH);
     }
 
     public static Preferences Read(string? path = null)

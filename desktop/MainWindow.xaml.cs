@@ -28,8 +28,6 @@ namespace Clutch;
 
 public sealed partial class MainWindow : Window
 {
-    private const int FixedWidthDip = 620;
-    private const int FixedHeightDip = 680;
     private const nuint SubclassId = 0x434C5443; // 'CLTC'
     private const uint WM_GETMINMAXINFO = 0x0024;
     private const uint WM_NCLBUTTONDBLCLK = 0x00A3;
@@ -43,6 +41,7 @@ public sealed partial class MainWindow : Window
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
 
     private static readonly string[] CustomAccentColorKeys =
     [
@@ -169,6 +168,18 @@ public sealed partial class MainWindow : Window
     private struct POINT { public int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MINMAXINFO
     {
         public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize;
@@ -179,6 +190,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer localSendTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(3.2) };
+    private readonly DispatcherTimer saveWindowSizeTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Dictionary<string, string[]> tempFilesByShare = new();
     private readonly nint hwnd;
     private readonly SubclassProc subclassDelegate;
@@ -187,15 +199,22 @@ public sealed partial class MainWindow : Window
     private Share? selected;
     private string[]? pendingTempFiles;
     private string? sessionDeviceName;
+    private (string Label, Action? Click)[] heroCrumbs = [];
     private Color accentColor, liveAccentColor, dropDashRestColor, dropDashHoverColor, dropDashActiveColor;
     private uint lastDpi;
-    private int lockedWidthPx, lockedHeightPx;
+    private WindowSizeDip currentWindowDip;
+    private ResponsiveLayoutTier layoutTier = new(WidthTier.Medium, HeightTier.Medium);
+    private bool layoutApplied, applyingWindowBounds, windowSizeDirty;
     private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance;
 
     private bool AnimationsEnabled => settings.Animations;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    private static extern bool GetMonitorInfo(nint hMonitor, ref MONITORINFO lpmi);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
@@ -223,15 +242,15 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico"));
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), false);
 
-        // Hard-lock window size and hide minimize/maximize buttons so only Close (X) appears in the title bar.
+        // Enable bounded resizing while keeping minimize/maximize buttons hidden so only Close (X) appears.
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.IsResizable = false;
+            presenter.IsResizable = true;
             presenter.IsMaximizable = false;
             presenter.IsMinimizable = false;
         }
         nint style = GetWindowLongPtr(hwnd, GWL_STYLE);
-        SetWindowLongPtr(hwnd, GWL_STYLE, style & ~(WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_THICKFRAME));
+        SetWindowLongPtr(hwnd, GWL_STYLE, (style | WS_THICKFRAME) & ~(WS_MAXIMIZEBOX | WS_MINIMIZEBOX));
         SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 
         subclassDelegate = HandleWindowMessage;
@@ -252,7 +271,9 @@ public sealed partial class MainWindow : Window
         ElementCompositionPreview.GetElementVisual(HeroScrollDivider).Opacity = 0f;
         ElementCompositionPreview.GetElementVisual(DropWellActiveOverlay).Opacity = 0f;
 
-        ApplyFixedWindowSize(center: true);
+        currentWindowDip = WindowSizing.ResolveInitialDip(settings.WindowWidth, settings.WindowHeight);
+        layoutTier = WindowSizing.ClassifyTier(currentWindowDip.Width - 14, currentWindowDip.Height - 7);
+        ApplyWindowSize(center: true);
         ApplyAnimationsSetting();
         ApplyLocalizationStatic();
         ApplyAppearance(refreshThemeResources: false);
@@ -262,7 +283,12 @@ public sealed partial class MainWindow : Window
             if (!applyingAppearance)
                 ApplyAppearance(refreshThemeResources: false);
         });
-        Root.Loaded += (_, _) => ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+        Root.Loaded += (_, _) =>
+        {
+            UpdateResponsiveLayout(force: true);
+            ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+        };
+        Root.SizeChanged += (_, _) => UpdateResponsiveLayout();
         Root.ActualThemeChanged += (_, _) =>
         {
             if (!applyingAppearance)
@@ -270,12 +296,26 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Changed += (_, args) =>
         {
-            if (args.DidPositionChange && GetDpiForWindow(hwnd) != lastDpi)
-                ApplyFixedWindowSize(center: false);
+            uint dpi = WindowSizing.NormalizeDpi(GetDpiForWindow(hwnd));
+            if (dpi != lastDpi)
+            {
+                lastDpi = dpi;
+                ApplyWindowSize(center: false);
+                return;
+            }
+            if (args.DidSizeChange && !applyingWindowBounds)
+                OnWindowResized(dpi);
+        };
+        saveWindowSizeTimer.Tick += (_, _) =>
+        {
+            saveWindowSizeTimer.Stop();
+            FlushWindowSizePreference();
         };
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
+            saveWindowSizeTimer.Stop();
+            FlushWindowSizePreference(silent: true);
             RemoveWindowSubclass(hwnd, subclassDelegate, SubclassId);
             timer.Stop();
             localSendTimer.Stop();
@@ -306,33 +346,323 @@ public sealed partial class MainWindow : Window
             return 0;
         if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_MAXIMIZE)
             return 0;
-        if (msg == WM_GETMINMAXINFO && lParam != 0 && lockedWidthPx > 0 && lockedHeightPx > 0)
+        if (msg == WM_GETMINMAXINFO && lParam != 0)
         {
+            nint result = DefSubclassProc(window, msg, wParam, lParam);
+            uint dpi = WindowSizing.NormalizeDpi(GetDpiForWindow(window));
+            var (workW, workH) = GetMonitorWorkSizePx(window);
+            var bounds = WindowSizing.ComputeTrackBoundsPx(dpi, workW, workH);
             var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
-            mmi.ptMinTrackSize.X = mmi.ptMaxTrackSize.X = lockedWidthPx;
-            mmi.ptMinTrackSize.Y = mmi.ptMaxTrackSize.Y = lockedHeightPx;
+            mmi.ptMinTrackSize.X = bounds.MinWidth;
+            mmi.ptMinTrackSize.Y = bounds.MinHeight;
+            mmi.ptMaxTrackSize.X = bounds.MaxWidth;
+            mmi.ptMaxTrackSize.Y = bounds.MaxHeight;
             Marshal.StructureToPtr(mmi, lParam, false);
-            return 0;
+            return result;
         }
         return DefSubclassProc(window, msg, wParam, lParam);
     }
 
-    private void ApplyFixedWindowSize(bool center)
+    private static (int Width, int Height) GetMonitorWorkSizePx(nint window)
     {
-        uint dpi = GetDpiForWindow(hwnd);
-        if (dpi == 0) dpi = 96;
+        nint monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        if (monitor == 0) return (0, 0);
+        var info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(monitor, ref info)) return (0, 0);
+        return (Math.Max(0, info.rcWork.Right - info.rcWork.Left), Math.Max(0, info.rcWork.Bottom - info.rcWork.Top));
+    }
+
+    private void ApplyWindowSize(bool center)
+    {
+        uint dpi = WindowSizing.NormalizeDpi(GetDpiForWindow(hwnd));
         lastDpi = dpi;
-        double scale = dpi / 96.0;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        int w = Math.Min((int)Math.Round(FixedWidthDip * scale), area.Width);
-        int h = Math.Min((int)Math.Round(FixedHeightDip * scale), area.Height);
-        lockedWidthPx = w;
-        lockedHeightPx = h;
-        int x = center ? area.X + (area.Width - w) / 2 : AppWindow.Position.X;
-        int y = center ? area.Y + (area.Height - h) / 2 : AppWindow.Position.Y;
-        AppWindow.MoveAndResize(new RectInt32(
-            Math.Clamp(x, area.X, area.X + area.Width - w),
-            Math.Clamp(y, area.Y, area.Y + area.Height - h), w, h));
+        var rect = WindowSizing.ComputeWindowRectPx(
+            currentWindowDip,
+            dpi,
+            area.X,
+            area.Y,
+            area.Width,
+            area.Height,
+            center,
+            AppWindow.Position.X,
+            AppWindow.Position.Y);
+        applyingWindowBounds = true;
+        try
+        {
+            AppWindow.MoveAndResize(new RectInt32(rect.X, rect.Y, rect.Width, rect.Height));
+        }
+        finally
+        {
+            applyingWindowBounds = false;
+        }
+    }
+
+    private void OnWindowResized(uint dpi)
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+            return;
+        var size = AppWindow.Size;
+        if (size.Width <= 0 || size.Height <= 0) return;
+
+        var nextDip = WindowSizing.ToDipClamped(size.Width, size.Height, dpi);
+        if (nextDip == currentWindowDip) return;
+        currentWindowDip = nextDip;
+        windowSizeDirty = true;
+        saveWindowSizeTimer.Stop();
+        saveWindowSizeTimer.Start();
+    }
+
+    private void FlushWindowSizePreference(bool silent = false)
+    {
+        if (!windowSizeDirty) return;
+        windowSizeDirty = false;
+        if (settings.WindowWidth == currentWindowDip.Width && settings.WindowHeight == currentWindowDip.Height)
+            return;
+        var next = settings with
+        {
+            WindowWidth = currentWindowDip.Width,
+            WindowHeight = currentWindowDip.Height
+        };
+        if (silent)
+        {
+            try
+            {
+                next.Save();
+                settings = next.Normalized();
+            }
+            catch { }
+        }
+        else
+        {
+            SaveSettings(next);
+        }
+    }
+
+    private void UpdateResponsiveLayout(bool force = false)
+    {
+        double w = Root.ActualWidth;
+        double h = Root.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+
+        var next = WindowSizing.ClassifyTier(w, h);
+        if (!force && layoutApplied && next == layoutTier) return;
+
+        bool widthChanged = !layoutApplied || next.Width != layoutTier.Width;
+        layoutTier = next;
+        layoutApplied = true;
+
+        ApplyResponsiveChrome();
+        ApplyResponsiveHero(rebuildCrumbs: widthChanged);
+        ApplyResponsiveHome();
+        ApplyResponsiveCompose();
+        ApplyResponsiveResult();
+
+        if (widthChanged)
+        {
+            if (Home.Visibility == Visibility.Visible && live.Length > 0)
+                RenderActiveLinksList();
+            if (SettingsView.Visibility == Visibility.Visible)
+                RenderSettingsPage(animate: false, back: false);
+        }
+    }
+
+    private void ApplyResponsiveChrome()
+    {
+        bool compact = layoutTier.IsCompactWidth;
+        bool expanded = layoutTier.IsExpandedWidth;
+        bool shortH = layoutTier.IsShortHeight;
+
+        double sidePad = compact ? 16 : expanded ? 28 : 24;
+        HeroContent.Padding = new Thickness(
+            sidePad,
+            compact || shortH ? 4 : expanded ? 8 : 6,
+            sidePad,
+            compact || shortH ? 10 : expanded ? 16 : 14);
+        HeroContent.Spacing = shortH ? 9 : 12;
+
+        Pages.Margin = new Thickness(
+            sidePad,
+            compact ? 6 : expanded ? 10 : 8,
+            sidePad,
+            compact ? 16 : expanded ? 24 : 20);
+        NoticeHost.Margin = new Thickness(sidePad, 0, sidePad, 12);
+
+        double footerVert = compact ? 11 : 14;
+        FooterContent.Padding = new Thickness(sidePad, footerVert, sidePad, footerVert);
+
+        double statusPad = compact ? 12 : expanded ? 22 : 18;
+        StatusBarSurface.Padding = new Thickness(statusPad, 4, statusPad, 4);
+
+        HeroSettingsBtn.Padding = compact ? new Thickness(11, 6, 11, 6) : new Thickness(16, 8, 16, 8);
+        Thickness pinPad = compact ? new Thickness(12, 9, 12, 9) : new Thickness(15, 11, 15, 11);
+        HeroComposePin.Padding = pinPad;
+        HeroResultPin.Padding = pinPad;
+
+        Thickness footerBtnPad = compact ? new Thickness(12, 7, 12, 7) : new Thickness(16, 8, 16, 8);
+        StopSharingBtn.Padding = footerBtnPad;
+        ManageLinksBtn.Padding = footerBtnPad;
+    }
+
+    private void ApplyResponsiveHero(bool rebuildCrumbs)
+    {
+        if (rebuildCrumbs && heroCrumbs.Length > 0)
+            RenderHeroCrumbs();
+
+        if (layoutTier.IsCompactWidth)
+        {
+            Grid.SetRow(ResultExpiry, 1);
+            Grid.SetColumn(ResultExpiry, 0);
+            Grid.SetColumnSpan(ResultExpiry, 2);
+            ResultExpiry.Margin = new Thickness(0);
+        }
+        else
+        {
+            Grid.SetRow(ResultExpiry, 0);
+            Grid.SetColumn(ResultExpiry, 1);
+            Grid.SetColumnSpan(ResultExpiry, 1);
+            ResultExpiry.Margin = new Thickness(2, 0, 0, 0);
+        }
+    }
+
+    private void ApplyResponsiveHome()
+    {
+        bool compact = layoutTier.IsCompactWidth;
+        bool expanded = layoutTier.IsExpandedWidth;
+        bool shortH = layoutTier.IsShortHeight;
+        bool tallH = layoutTier.IsTallHeight;
+
+        Home.Spacing = (compact || shortH) ? 12 : (expanded || tallH) ? 18 : 16;
+
+        double dropSide = compact ? 16 : expanded ? 28 : 24;
+        double dropTop = shortH ? 16 : tallH ? 34 : 26;
+        double dropBottom = shortH ? 14 : tallH ? 30 : 24;
+        DropWellContent.Padding = new Thickness(dropSide, dropTop, dropSide, dropBottom);
+
+        DropTitle.FontSize = compact ? 15.5 : expanded ? 18 : 17;
+        DropSubtitle.MaxWidth = compact ? 380 : expanded ? 560 : 460;
+
+        DropButtons.Padding = compact ? new Thickness(8, 8, 8, 8) : new Thickness(10, 9, 10, 9);
+        DropButtonsGrid.ColumnSpacing = compact ? 6 : 8;
+
+        Thickness btnPad = compact ? new Thickness(6, 0, 6, 0) : new Thickness(12, 0, 12, 0);
+        double stackSpace = compact ? 5 : 8;
+        double btnFont = compact ? 12.5 : 13.5;
+
+        BtnFiles.Padding = btnPad;
+        BtnFolder.Padding = btnPad;
+        BtnDrive.Padding = btnPad;
+        BtnFilesStack.Spacing = stackSpace;
+        BtnFolderStack.Spacing = stackSpace;
+        BtnDriveStack.Spacing = stackSpace;
+        BtnFilesText.FontSize = btnFont;
+        BtnFolderText.FontSize = btnFont;
+        BtnDriveText.FontSize = btnFont;
+        BtnPath.Width = compact ? 34 : 38;
+
+        Empty.Padding = shortH
+            ? new Thickness(20, 18, 20, 18)
+            : tallH
+                ? new Thickness(28, 32, 28, 32)
+                : new Thickness(24, 26, 24, 26);
+    }
+
+    private void ApplyResponsiveCompose()
+    {
+        bool compact = layoutTier.IsCompactWidth;
+        bool expanded = layoutTier.IsExpandedWidth;
+
+        Thickness cardPad = compact ? new Thickness(14, 11, 14, 11) : new Thickness(18, 14, 18, 14);
+        ConnCard.Padding = cardPad;
+        ExpiresCard.Padding = cardPad;
+        AccessCard.Padding = cardPad;
+        ProtectCard.Padding = cardPad;
+        LocalSendCard.Padding = cardPad;
+
+        PlaceFormPicker(Networks, compact, expanded, 225, 260);
+        PlaceFormPicker(Lifetime, compact, expanded, 170, 195);
+        PlaceFormPicker(Access, compact, expanded, 170, 195);
+
+        if (compact)
+        {
+            Grid.SetRow(ExpiryDay, 0);
+            Grid.SetColumn(ExpiryDay, 0);
+            Grid.SetColumnSpan(ExpiryDay, 2);
+            Grid.SetRow(ExpiryTime, 1);
+            Grid.SetColumn(ExpiryTime, 0);
+            Grid.SetColumnSpan(ExpiryTime, 2);
+        }
+        else
+        {
+            Grid.SetRow(ExpiryDay, 0);
+            Grid.SetColumn(ExpiryDay, 0);
+            Grid.SetColumnSpan(ExpiryDay, 1);
+            Grid.SetRow(ExpiryTime, 0);
+            Grid.SetColumn(ExpiryTime, 1);
+            Grid.SetColumnSpan(ExpiryTime, 1);
+        }
+    }
+
+    private static void PlaceFormPicker(ComboBox picker, bool compact, bool expanded, double mediumWidth, double expandedWidth)
+    {
+        if (compact)
+        {
+            Grid.SetRow(picker, 1);
+            Grid.SetColumn(picker, 0);
+            Grid.SetColumnSpan(picker, 2);
+            picker.Width = double.NaN;
+            picker.HorizontalAlignment = HorizontalAlignment.Stretch;
+            picker.Margin = new Thickness(0, 8, 0, 0);
+        }
+        else
+        {
+            Grid.SetRow(picker, 0);
+            Grid.SetColumn(picker, 1);
+            Grid.SetColumnSpan(picker, 1);
+            picker.Width = expanded ? expandedWidth : mediumWidth;
+            picker.HorizontalAlignment = HorizontalAlignment.Right;
+            picker.Margin = new Thickness(0);
+        }
+    }
+
+    private void ApplyResponsiveResult()
+    {
+        bool compact = layoutTier.IsCompactWidth;
+        bool expanded = layoutTier.IsExpandedWidth;
+        bool shortH = layoutTier.IsShortHeight;
+        bool tallH = layoutTier.IsTallHeight;
+
+        double qrSize = (compact || shortH)
+            ? 132
+            : (expanded && tallH)
+                ? 184
+                : (expanded || tallH)
+                    ? 168
+                    : 154;
+        Code.Width = qrSize;
+        Code.Height = qrSize;
+
+        ShareLinkGrid.Padding = compact ? new Thickness(13, 11, 13, 11) : new Thickness(16, 13, 16, 13);
+        BrowserPinGrid.Padding = compact ? new Thickness(13, 10, 13, 10) : new Thickness(16, 12, 16, 12);
+        BrowserPin.FontSize = compact ? 16 : 18;
+        LocalSendStatusCard.Padding = compact ? new Thickness(13, 11, 13, 11) : new Thickness(16, 13, 16, 13);
+
+        if (compact)
+        {
+            Grid.SetRow(LocalSendAddrBorder, 1);
+            Grid.SetColumn(LocalSendAddrBorder, 1);
+            Grid.SetColumnSpan(LocalSendAddrBorder, 2);
+            LocalSendAddrBorder.HorizontalAlignment = HorizontalAlignment.Left;
+            LocalSendAddrBorder.Margin = new Thickness(0, 6, 0, 0);
+        }
+        else
+        {
+            Grid.SetRow(LocalSendAddrBorder, 0);
+            Grid.SetColumn(LocalSendAddrBorder, 2);
+            Grid.SetColumnSpan(LocalSendAddrBorder, 1);
+            LocalSendAddrBorder.HorizontalAlignment = HorizontalAlignment.Right;
+            LocalSendAddrBorder.Margin = new Thickness(0);
+        }
     }
 
     private ElementTheme ResolveRequestedTheme() => settings.Theme switch
@@ -995,36 +1325,68 @@ public sealed partial class MainWindow : Window
         HeroComposePin.Visibility = When(pinCompose);
         HeroResultPin.Visibility = When(pinResult);
 
+        heroCrumbs = crumbs.ToArray();
+        RenderHeroCrumbs();
+    }
+
+    private void RenderHeroCrumbs()
+    {
         HeroTitleHost.Children.Clear();
-        int i = 0;
-        foreach (var (label, click) in crumbs)
+        HeroTitleHost.ColumnDefinitions.Clear();
+
+        bool compact = layoutTier.IsCompactWidth;
+        double titleSize = compact ? 21 : 26;
+        double chevronSize = compact ? 12 : 14;
+        HeroTitleHost.ColumnSpacing = compact ? 5 : 8;
+
+        int col = 0;
+        for (int i = 0; i < heroCrumbs.Length; i++)
         {
+            var (label, click) = heroCrumbs[i];
             if (i > 0)
             {
-                HeroTitleHost.Children.Add(new FontIcon
+                HeroTitleHost.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                var chevron = new FontIcon
                 {
                     Glyph = "\uE76C",
-                    FontSize = 14,
+                    FontSize = chevronSize,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 3, 0, 0),
                     Style = (Style)Application.Current.Resources["SecondaryIcon"]
-                });
+                };
+                Grid.SetColumn(chevron, col++);
+                HeroTitleHost.Children.Add(chevron);
             }
+
+            bool isLast = i == heroCrumbs.Length - 1;
+            HeroTitleHost.ColumnDefinitions.Add(new()
+            {
+                Width = isLast ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+            });
+
+            FrameworkElement item;
             if (click != null)
             {
-                HeroTitleHost.Children.Add(new BreadcrumbLink(label, click));
+                var crumb = new BreadcrumbLink(label, click, titleSize);
+                if (compact && heroCrumbs.Length >= 3 && i == 1)
+                    crumb.MaxWidth = 140;
+                item = crumb;
             }
             else
             {
-                HeroTitleHost.Children.Add(new TextBlock
+                item = new TextBlock
                 {
                     Text = label,
-                    FontSize = 26,
+                    FontSize = titleSize,
                     FontWeight = FontWeights.SemiBold,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
             }
-            i++;
+
+            Grid.SetColumn(item, col++);
+            HeroTitleHost.Children.Add(item);
         }
     }
 
@@ -1426,19 +1788,20 @@ public sealed partial class MainWindow : Window
             : ShareCategories.Classify(share.Path, share.Directory, share.Drive);
         string glyph = share.Bundle ? "\uE8F1" : ShareCategories.Glyph(category);
 
+        bool compact = layoutTier.IsCompactWidth;
         // Left vertical live indicator + category icon squircle
         var liveBar = new Border
         {
             Width = 3,
-            Height = 28,
+            Height = compact ? 24 : 28,
             CornerRadius = new CornerRadius(1.5),
             Background = liveBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
         var iconBadge = new Border
         {
-            Width = 38,
-            Height = 38,
+            Width = compact ? 34 : 38,
+            Height = compact ? 34 : 38,
             CornerRadius = new CornerRadius(9),
             BorderThickness = new Thickness(1),
             Background = new SolidColorBrush(WithAlpha(accentColor, isLightTheme ? (byte)0x16 : (byte)0x22)),
@@ -1447,7 +1810,7 @@ public sealed partial class MainWindow : Window
             Child = new FontIcon
             {
                 Glyph = glyph,
-                FontSize = 16,
+                FontSize = compact ? 15 : 16,
                 Foreground = liveBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -1456,7 +1819,7 @@ public sealed partial class MainWindow : Window
         var leading = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 10,
+            Spacing = compact ? 8 : 10,
             VerticalAlignment = VerticalAlignment.Center,
             Children = { liveBar, iconBadge }
         };
@@ -1482,9 +1845,6 @@ public sealed partial class MainWindow : Window
         if (share.LocalSend)
             badges.Children.Add(LinkChip("\uE724", Loc.Get("SummaryLocalSend"), caution: false, accent: true));
 
-        var metaGrid = new Grid { ColumnSpacing = 7 };
-        metaGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        metaGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var expiryText = new TextBlock
         {
             Text = LinkExpirySummary(share),
@@ -1493,7 +1853,19 @@ public sealed partial class MainWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(expiryText, 1);
+        var metaGrid = new Grid { ColumnSpacing = 7, RowSpacing = 4 };
+        if (compact)
+        {
+            metaGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            metaGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            Grid.SetRow(expiryText, 1);
+        }
+        else
+        {
+            metaGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            metaGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(expiryText, 1);
+        }
         metaGrid.Children.Add(badges);
         metaGrid.Children.Add(expiryText);
 
@@ -1510,7 +1882,7 @@ public sealed partial class MainWindow : Window
             Style = (Style)Application.Current.Resources["SecondaryIcon"]
         };
 
-        var detailsGrid = new Grid { ColumnSpacing = 12 };
+        var detailsGrid = new Grid { ColumnSpacing = compact ? 9 : 12 };
         detailsGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         detailsGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         detailsGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -1524,7 +1896,7 @@ public sealed partial class MainWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(7, 7, 10, 7),
+            Padding = new Thickness(7, 7, compact ? 7 : 10, 7),
             CornerRadius = new CornerRadius(7),
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
@@ -1534,12 +1906,13 @@ public sealed partial class MainWindow : Window
         details.Click += async (_, _) => await Run(() => ShowLink(share, false));
 
         // Compact tactile Copy (with checkmark feedback) + Stop icon buttons
+        double actionSize = compact ? 32 : 34;
         var copyIcon = new FontIcon { Glyph = "\uE8C8", FontSize = 14 };
         var copy = new Button
         {
             Style = (Style)Application.Current.Resources["Choice"],
-            Width = 34,
-            Height = 34,
+            Width = actionSize,
+            Height = actionSize,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(7),
             Content = copyIcon
@@ -1551,8 +1924,8 @@ public sealed partial class MainWindow : Window
         var stop = new Button
         {
             Style = (Style)Application.Current.Resources["DangerButton"],
-            Width = 34,
-            Height = 34,
+            Width = actionSize,
+            Height = actionSize,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(7),
             Content = new Microsoft.UI.Xaml.Shapes.Rectangle
@@ -1573,7 +1946,7 @@ public sealed partial class MainWindow : Window
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6,
+            Spacing = compact ? 4 : 6,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 2, 0),
             Children = { copy, stop }

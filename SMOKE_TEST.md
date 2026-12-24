@@ -24,7 +24,10 @@ Confirm all commands exit with code 0 and produce:
 ## App launch and single instance
 
 - Launch `Clutch.exe` from the published folder.
-- Confirm the main window opens centered, fixed-size (non-resizable, maximize disabled), with Mica backdrop and the Clutch icon in the title bar and taskbar.
+- Confirm the main window opens centered at the medium default (`620 × 680` DIPs, or the last saved size), with Mica backdrop and the Clutch icon in the title bar and taskbar.
+- Resize the window smoothly down to minimum (`480 × 540` DIPs) and up to maximum (`820 × 860` DIPs):
+  - Confirm maximize stays disabled (no maximize button, title-bar double-click and `Win+Up` do not maximize, and only Close `×` appears in the title bar).
+  - Verify Home, Share Composer (including Custom expiration date/time), Active Share (Browser + LocalSend tabs), and Settings (especially Appearance swatches and About rows) reflow cleanly without clipping, and that the chosen window size persists after restart.
 - Launch `Clutch.exe` a second time and confirm the existing window comes to the foreground instead of starting a second instance.
 - Run `Clutch.exe --share "C:\Windows\win.ini"` while Clutch is already open and confirm the existing window switches to the share composer pre-filled with that file.
 
