@@ -1,0 +1,138 @@
+namespace Clutch;
+
+internal enum WidthTier
+{
+    Compact,
+    Medium,
+    Expanded
+}
+
+internal enum HeightTier
+{
+    Short,
+    Medium,
+    Tall
+}
+
+internal readonly record struct WindowSizeDip(int Width, int Height);
+internal readonly record struct WindowSizePx(int Width, int Height);
+internal readonly record struct WindowTrackBoundsPx(int MinWidth, int MinHeight, int MaxWidth, int MaxHeight);
+internal readonly record struct WindowRectPx(int X, int Y, int Width, int Height);
+
+internal readonly record struct ResponsiveLayoutTier(WidthTier Width, HeightTier Height)
+{
+    public bool IsCompactWidth => Width == WidthTier.Compact;
+    public bool IsExpandedWidth => Width == WidthTier.Expanded;
+    public bool IsShortHeight => Height == HeightTier.Short;
+    public bool IsTallHeight => Height == HeightTier.Tall;
+}
+
+internal static class WindowSizing
+{
+    public const int MinWidthDip = 480;
+    public const int MinHeightDip = 540;
+    public const int DefaultWidthDip = 620;
+    public const int DefaultHeightDip = 680;
+    public const int MaxWidthDip = 820;
+    public const int MaxHeightDip = 860;
+
+    public const double CompactWidthThresholdDip = 560.0;
+    public const double ExpandedWidthThresholdDip = 720.0;
+    public const double ShortHeightThresholdDip = 600.0;
+    public const double TallHeightThresholdDip = 760.0;
+
+    public static WindowSizeDip DefaultDip { get; } = new(DefaultWidthDip, DefaultHeightDip);
+
+    public static uint NormalizeDpi(uint dpi) => dpi == 0 ? 96u : dpi;
+
+    public static WindowSizeDip ClampDip(WindowSizeDip size) => new(
+        Math.Clamp(size.Width, MinWidthDip, MaxWidthDip),
+        Math.Clamp(size.Height, MinHeightDip, MaxHeightDip));
+
+    public static (int? Width, int? Height) NormalizeSavedDip(int? width, int? height)
+    {
+        if (width is not > 0 || height is not > 0)
+            return (null, null);
+        var clamped = ClampDip(new WindowSizeDip(width.Value, height.Value));
+        return (clamped.Width, clamped.Height);
+    }
+
+    public static WindowSizeDip ResolveInitialDip(int? savedWidth, int? savedHeight)
+    {
+        var (w, h) = NormalizeSavedDip(savedWidth, savedHeight);
+        return w.HasValue && h.HasValue ? new WindowSizeDip(w.Value, h.Value) : DefaultDip;
+    }
+
+    public static WindowTrackBoundsPx ComputeTrackBoundsPx(uint dpi, int workAreaWidthPx, int workAreaHeightPx)
+    {
+        double scale = NormalizeDpi(dpi) / 96.0;
+        int rawMinW = (int)Math.Round(MinWidthDip * scale);
+        int rawMinH = (int)Math.Round(MinHeightDip * scale);
+        int rawMaxW = (int)Math.Round(MaxWidthDip * scale);
+        int rawMaxH = (int)Math.Round(MaxHeightDip * scale);
+
+        int maxW = workAreaWidthPx > 0 ? Math.Min(rawMaxW, workAreaWidthPx) : rawMaxW;
+        int maxH = workAreaHeightPx > 0 ? Math.Min(rawMaxH, workAreaHeightPx) : rawMaxH;
+        int minW = Math.Min(rawMinW, maxW);
+        int minH = Math.Min(rawMinH, maxH);
+        return new WindowTrackBoundsPx(minW, minH, maxW, maxH);
+    }
+
+    public static WindowSizePx ToPixelsClamped(WindowSizeDip dip, uint dpi, int workAreaWidthPx, int workAreaHeightPx)
+    {
+        var clampedDip = ClampDip(dip);
+        var bounds = ComputeTrackBoundsPx(dpi, workAreaWidthPx, workAreaHeightPx);
+        double scale = NormalizeDpi(dpi) / 96.0;
+        int w = Math.Clamp((int)Math.Round(clampedDip.Width * scale), bounds.MinWidth, bounds.MaxWidth);
+        int h = Math.Clamp((int)Math.Round(clampedDip.Height * scale), bounds.MinHeight, bounds.MaxHeight);
+        return new WindowSizePx(w, h);
+    }
+
+    public static WindowSizeDip ToDipClamped(int widthPx, int heightPx, uint dpi)
+    {
+        double scale = NormalizeDpi(dpi) / 96.0;
+        int w = (int)Math.Round(widthPx / scale);
+        int h = (int)Math.Round(heightPx / scale);
+        return ClampDip(new WindowSizeDip(w, h));
+    }
+
+    public static WindowRectPx ComputeWindowRectPx(
+        WindowSizeDip desiredDip,
+        uint dpi,
+        int workAreaX,
+        int workAreaY,
+        int workAreaWidth,
+        int workAreaHeight,
+        bool center,
+        int currentX = 0,
+        int currentY = 0)
+    {
+        var size = ToPixelsClamped(desiredDip, dpi, workAreaWidth, workAreaHeight);
+        int maxX = workAreaX + Math.Max(0, workAreaWidth - size.Width);
+        int maxY = workAreaY + Math.Max(0, workAreaHeight - size.Height);
+        int x = center ? workAreaX + (workAreaWidth - size.Width) / 2 : currentX;
+        int y = center ? workAreaY + (workAreaHeight - size.Height) / 2 : currentY;
+        return new WindowRectPx(
+            Math.Clamp(x, workAreaX, maxX),
+            Math.Clamp(y, workAreaY, maxY),
+            size.Width,
+            size.Height);
+    }
+
+    public static ResponsiveLayoutTier ClassifyTier(double clientWidthDip, double clientHeightDip)
+    {
+        var widthTier = clientWidthDip < CompactWidthThresholdDip
+            ? WidthTier.Compact
+            : clientWidthDip >= ExpandedWidthThresholdDip
+                ? WidthTier.Expanded
+                : WidthTier.Medium;
+
+        var heightTier = clientHeightDip < ShortHeightThresholdDip
+            ? HeightTier.Short
+            : clientHeightDip >= TallHeightThresholdDip
+                ? HeightTier.Tall
+                : HeightTier.Medium;
+
+        return new ResponsiveLayoutTier(widthTier, heightTier);
+    }
+}

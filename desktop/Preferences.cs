@@ -38,7 +38,10 @@ internal sealed record Preferences(
     string AccentMode = "system",
     string? AccentColor = null,
     string Language = "en",
-    bool Animations = true)
+    bool Animations = true,
+    bool ShowStatusBar = true,
+    int? WindowWidth = null,
+    int? WindowHeight = null)
 {
     public static string SettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch");
@@ -93,6 +96,7 @@ internal sealed record Preferences(
     public Preferences Normalized()
     {
         string? hex = AccentPalette.NormalizeHex(AccentColor);
+        var (winW, winH) = WindowSizing.NormalizeSavedDip(WindowWidth, WindowHeight);
         return new(
             Turbo,
             Ip,
@@ -105,7 +109,10 @@ internal sealed record Preferences(
             NormalizeAccentMode(AccentMode, hex),
             hex,
             NormalizeLanguage(Language),
-            Animations);
+            Animations,
+            ShowStatusBar,
+            winW,
+            winH);
     }
 
     public static Preferences Read(string? path = null)
@@ -142,13 +149,16 @@ internal sealed record Preferences(
         var value = JsonSerializer.Deserialize<Preferences>(raw);
         if (value != null)
         {
-            // Older settings.json files omit Animations; default it to true when absent.
+            // Older settings.json files omit Animations / ShowStatusBar; default both to true when absent.
             bool animations = root.TryGetProperty("Animations", out var animProp)
                 ? animProp.ValueKind != JsonValueKind.False
                 : true;
+            bool showStatusBar = root.TryGetProperty("ShowStatusBar", out var statusBarProp)
+                ? statusBarProp.ValueKind != JsonValueKind.False
+                : true;
             // Migrate legacy "Smb"/"Dav" fields on category objects into "LocalSend" when absent.
             var folders = MigrateLegacyProtocol(root, "Folders", value.Folders ?? DefaultFolders);
-            return (value with { Folders = folders, Animations = animations }).Normalized();
+            return (value with { Folders = folders, Animations = animations, ShowStatusBar = showStatusBar }).Normalized();
         }
         return new Preferences().Normalized();
     }

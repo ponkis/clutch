@@ -10,6 +10,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Minimal icon-only titlebar with Windows 11 back button slot -->
@@ -35,25 +36,19 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="1"/>
             </Grid.RowDefinitions>
-            <StackPanel Padding="24,6,24,14" Spacing="12">
+            <StackPanel x:Name="HeroContent" Padding="24,6,24,14" Spacing="12">
                 <Grid MinHeight="40" ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel x:Name="HeroTitleHost" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
+                    <Grid x:Name="HeroTitleHost" Grid.Column="0" ColumnSpacing="8" VerticalAlignment="Center"/>
                     <Button x:Name="HeroSettingsBtn" Grid.Column="1" Click="Settings_Click" Style="{StaticResource Choice}" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE713;" FontSize="15"/>
                             <TextBlock x:Name="HeroSettingsBtnText" Text="Settings"/>
                         </StackPanel>
                     </Button>
-                    <Border x:Name="HeroStatusPill" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource PillBadge}" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Ellipse x:Name="HeroStatusDot" Width="7" Height="7"/>
-                            <TextBlock x:Name="HeroStatusText" FontSize="12" FontWeight="SemiBold"/>
-                        </StackPanel>
-                    </Border>
                 </Grid>
 
                 <!-- Pinned Compose source card (clings to hero while scrolling) -->
@@ -80,21 +75,31 @@
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                             <TextBlock x:Name="ResultName" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <Border Style="{StaticResource PillBadge}">
-                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon x:Name="ResultAccessIcon" Glyph="&#xE890;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                        <TextBlock x:Name="ResultAccessText" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    </StackPanel>
-                                </Border>
-                                <Border Style="{StaticResource PillBadge}">
-                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon x:Name="ResultProtectIcon" Glyph="&#xE72E;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                        <TextBlock x:Name="ResultProtectText" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    </StackPanel>
-                                </Border>
-                                <TextBlock x:Name="ResultExpiry" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="2,0,0,0"/>
-                            </StackPanel>
+                            <Grid x:Name="ResultMetaGrid" ColumnSpacing="6" RowSpacing="4">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                                    <Border Style="{StaticResource PillBadge}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon x:Name="ResultAccessIcon" Glyph="&#xE890;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            <TextBlock x:Name="ResultAccessText" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource PillBadge}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon x:Name="ResultProtectIcon" Glyph="&#xE72E;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            <TextBlock x:Name="ResultProtectText" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock x:Name="ResultExpiry" Grid.Row="0" Grid.Column="1" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="2,0,0,0" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -108,87 +113,178 @@
 
                 <!-- HOME PAGE -->
                 <StackPanel x:Name="Home" Spacing="16">
-                    <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="20,24" AllowDrop="True"
+                    <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="0" BorderThickness="0" AllowDrop="True"
                         DragEnter="DropZone_DragEnter" DragOver="DropZone_DragOver" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop x:Name="DropZoneGrad0" Offset="0" Color="#232559ED"/>
-                                <GradientStop x:Name="DropZoneGrad1" Offset="0.65" Color="#113C88F7"/>
-                                <GradientStop x:Name="DropZoneGrad2" Offset="1" Color="#2251D2ED"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <StackPanel Spacing="5" HorizontalAlignment="Center">
-                            <Canvas x:Name="IllusGroup" Height="74" Width="126" Margin="0,0,0,6">
-                                <Ellipse x:Name="IllusDot1" Canvas.Left="5" Canvas.Top="24" Width="9" Height="9" StrokeThickness="2.5" Stroke="#729EFF"/>
-                                <Path x:Name="IllusPlus" Data="M109 9 L109 20 M103.5 14.5 L114.5 14.5" Stroke="#6694FF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                <Ellipse x:Name="IllusDot2" Canvas.Left="113" Canvas.Top="48" Height="6" Width="6" Fill="#53C6E6"/>
-                                <Path x:Name="IllusFolderBack" Data="M26 23 Q26 18 32 18 H49 L56 25 H91 Q97 25 97 31 V59 H26 Z" Fill="#234ADC"/>
-                                <Canvas x:Name="IllusPapers">
-                                    <Path x:Name="IllusBackPage" Data="M33 12 L75 3 Q80 2 81 7 L91 50 L44 60 Z" Fill="#99C1FF"/>
-                                    <Path x:Name="IllusFrontPage" Data="M42 10 H77 L88 21 V57 H42 Z" Fill="#F8FBFF"/>
-                                    <Path x:Name="IllusCorner" Data="M77 10 V21 H88 Z" Fill="#AAC9FF"/>
-                                    <Path x:Name="IllusLines" Data="M51 20 H68 M51 26 H76" Stroke="#8CAFF2" StrokeThickness="2.5" StrokeEndLineCap="Round" StrokeStartLineCap="Round"/>
-                                </Canvas>
-                                <Path Data="M25 36 Q25 31 30 31 H98 Q103 31 102 36 L98 60 Q97 66 91 66 H33 Q27 66 27 60 Z">
-                                    <Path.Fill>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
-                                            <GradientStop x:Name="IllusFolderFront0" Color="#56AFFD" Offset="0"/>
-                                            <GradientStop x:Name="IllusFolderFront1" Color="#2256ED" Offset="1"/>
+                        <StackPanel Spacing="0">
+                            <!-- Full-bleed recessed drop canvas (double-click opens file picker) -->
+                            <Grid x:Name="DropWell" Margin="0" CornerRadius="12,12,0,0" IsDoubleTapEnabled="True"
+                                DoubleTapped="DropWell_DoubleTapped" SizeChanged="DropWell_SizeChanged"
+                                PointerEntered="DropWell_PointerEntered" PointerExited="DropWell_PointerExited"
+                                PointerCanceled="DropWell_PointerExited" PointerCaptureLost="DropWell_PointerExited">
+                                <!-- Soft top-down ambient accent glow -->
+                                <Border x:Name="DropWellGlow" CornerRadius="12,12,0,0" IsHitTestVisible="False">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                            <GradientStop x:Name="DropZoneGrad0" Offset="0" Color="#1A2559ED"/>
+                                            <GradientStop x:Name="DropZoneGrad1" Offset="0.58" Color="#072559ED"/>
+                                            <GradientStop x:Name="DropZoneGrad2" Offset="1" Color="#002559ED"/>
                                         </LinearGradientBrush>
-                                    </Path.Fill>
-                                </Path>
-                                <Path x:Name="IllusArrow" Data="M64 57 V41 M57 48 L64 41 L71 48" Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                            </Canvas>
-                            <TextBlock x:Name="DropTitle" Text="Drop files or folders here" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="DropSubtitle" Text="Drag one or more items, or press Ctrl+V to paste files, screenshots, or text." Style="{StaticResource Hint}" TextAlignment="Center"/>
-                            <StackPanel x:Name="DropButtons" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,12,0,0">
-                                <Button Style="{StaticResource Action}" Click="File_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A5;" FontSize="15"/><TextBlock x:Name="BtnFilesText" Text="Files"/></StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource Choice}" Click="Folder_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" FontSize="15"/><TextBlock x:Name="BtnFolderText" Text="Folder"/></StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource Choice}" Click="Drive_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xEDA2;" FontSize="15"/><TextBlock x:Name="BtnDriveText" Text="Drive"/><FontIcon Glyph="&#xE70D;" FontSize="11"/></StackPanel>
-                                </Button>
-                                <Button x:Name="BtnPath" Style="{StaticResource Choice}" Click="Path_Click" ToolTipService.ToolTip="Enter a local path" AutomationProperties.Name="Enter a local path">
-                                    <FontIcon Glyph="&#xE77F;" FontSize="15"/>
-                                </Button>
-                            </StackPanel>
+                                    </Border.Background>
+                                </Border>
+                                <!-- Animated hover / drag-active accent tint overlay -->
+                                <Border x:Name="DropWellActiveOverlay" CornerRadius="12,12,0,0" IsHitTestVisible="False"/>
+                                <!-- Full-bleed top-rounded dashed drop-target border -->
+                                <Path x:Name="DropWellDash" StrokeThickness="1.25"
+                                    StrokeDashArray="4.5,4.5" StrokeDashCap="Round" IsHitTestVisible="False"/>
+
+                                <StackPanel x:Name="DropWellContent" Padding="24,26,24,24" Spacing="4" HorizontalAlignment="Center">
+                                    <!-- Precision layered Fluent drop emblem -->
+                                    <Grid x:Name="DropHeroVisual" Width="116" Height="62" Margin="0,0,0,6">
+                                        <!-- Left tucked document card -->
+                                        <Grid x:Name="GhostCardLeftHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4,52,0">
+                                            <Border x:Name="GhostCardLeft" Width="30" Height="36" CornerRadius="6" BorderThickness="1"
+                                                RenderTransformOrigin="0.5,0.5">
+                                                <Border.RenderTransform>
+                                                    <RotateTransform Angle="-12"/>
+                                                </Border.RenderTransform>
+                                                <StackPanel VerticalAlignment="Center" Spacing="3.5" Margin="6,0">
+                                                    <Rectangle x:Name="GhostLineL1" Height="2.2" Width="12" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                    <Rectangle x:Name="GhostLineL2" Height="2.2" Width="16" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                    <Rectangle x:Name="GhostLineL3" Height="2.2" Width="9" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Right tucked media card -->
+                                        <Grid x:Name="GhostCardRightHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="52,4,0,0">
+                                            <Border x:Name="GhostCardRight" Width="30" Height="36" CornerRadius="6" BorderThickness="1"
+                                                RenderTransformOrigin="0.5,0.5">
+                                                <Border.RenderTransform>
+                                                    <RotateTransform Angle="12"/>
+                                                </Border.RenderTransform>
+                                                <StackPanel VerticalAlignment="Center" Spacing="4" Margin="6,0">
+                                                    <Border x:Name="GhostMediaBox" Height="12" CornerRadius="2.5"/>
+                                                    <Rectangle x:Name="GhostLineR1" Height="2.2" Width="12" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Outer translucent accent halo -->
+                                        <Border x:Name="DropBadgeHalo" Width="58" Height="58" CornerRadius="16" BorderThickness="1"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                                        <!-- Center elevated frosted accent squircle -->
+                                        <Border x:Name="DropBadge" Width="46" Height="46" CornerRadius="12" BorderThickness="1"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                                    <GradientStop x:Name="DropBadgeGrad0" Offset="0" Color="#FF323C5C"/>
+                                                    <GradientStop x:Name="DropBadgeGrad1" Offset="1" Color="#FF242B42"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                            <Canvas Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Path x:Name="DropTrayPath"
+                                                    Data="M 3.5 13.5 V 16.5 Q 3.5 18.5 5.5 18.5 H 16.5 Q 18.5 18.5 18.5 16.5 V 13.5"
+                                                    Stroke="#C8DCFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                <Canvas x:Name="DropArrowHost" Width="22" Height="22">
+                                                    <Path x:Name="DropArrowPath"
+                                                        Data="M 11 14 V 4 M 6.75 8.25 L 11 4 L 15.25 8.25"
+                                                        Stroke="#C8DCFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Canvas>
+                                        </Border>
+                                    </Grid>
+
+                                    <TextBlock x:Name="DropTitle" Text="Drop files or folders here" FontSize="17" FontWeight="SemiBold"
+                                        HorizontalAlignment="Center" TextAlignment="Center"/>
+                                    <TextBlock x:Name="DropSubtitle" Text="Drag one or more items, or press Ctrl+V to paste files, screenshots, or text."
+                                        Style="{StaticResource Hint}" MaxWidth="460" HorizontalAlignment="Center" TextAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Hairline separator -->
+                            <Rectangle x:Name="DropDivider" Style="{StaticResource DividerLine}"/>
+
+                            <!-- Full-width integrated quick-pick command dock -->
+                            <Border x:Name="DropButtons" CornerRadius="0,0,12,12" Padding="10,9"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,1,1">
+                                <Grid x:Name="DropButtonsGrid" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnFiles" Grid.Column="0" Style="{StaticResource Action}" Click="File_Click"
+                                        HorizontalAlignment="Stretch" Height="34" Padding="12,0">
+                                        <StackPanel x:Name="BtnFilesStack" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xE8A5;" FontSize="14"/>
+                                            <TextBlock x:Name="BtnFilesText" Text="Files" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="BtnFolder" Grid.Column="1" Style="{StaticResource Choice}" Click="Folder_Click"
+                                        HorizontalAlignment="Stretch" Height="34" Padding="12,0">
+                                        <StackPanel x:Name="BtnFolderStack" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="14"/>
+                                            <TextBlock x:Name="BtnFolderText" Text="Folder" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="BtnDrive" Grid.Column="2" Style="{StaticResource Choice}" Click="Drive_Click"
+                                        HorizontalAlignment="Stretch" Height="34" Padding="12,0">
+                                        <StackPanel x:Name="BtnDriveStack" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xEDA2;" FontSize="14"/>
+                                            <TextBlock x:Name="BtnDriveText" Text="Drive" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                            <FontIcon Glyph="&#xE70D;" FontSize="10" Margin="-2,1,0,0" Opacity="0.72"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="BtnPath" Grid.Column="3" Style="{StaticResource Choice}" Click="Path_Click"
+                                        Width="38" Height="34" Padding="0"
+                                        ToolTipService.ToolTip="Enter a local path" AutomationProperties.Name="Enter a local path">
+                                        <FontIcon Glyph="&#xE756;" FontSize="14"/>
+                                    </Button>
+                                </Grid>
+                            </Border>
                         </StackPanel>
                     </Border>
 
-                    <Grid>
-                        <TextBlock x:Name="LiveHeader" Text="Active links" Style="{StaticResource Section}"/>
-                        <Button x:Name="StopAll" Click="StopAll_Click" Visibility="Collapsed" HorizontalAlignment="Right" Style="{StaticResource DangerButton}" Padding="12,5">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource DangerIconBrush}"/>
-                                <TextBlock x:Name="StopAllText" Text="Stop all"/>
+                    <!-- ACTIVE LINKS SECTION -->
+                    <StackPanel Spacing="10">
+                        <Grid MinHeight="26">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock x:Name="LiveHeader" Text="Active links" Style="{StaticResource Section}"/>
+                                <Border x:Name="LiveCountPill" Visibility="Collapsed" CornerRadius="10" Padding="8,2"
+                                    BorderThickness="1" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <Ellipse x:Name="LiveCountDot" Width="6" Height="6" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LiveCountText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Button>
-                    </Grid>
-                    <Border x:Name="Empty" Style="{StaticResource Card}" Padding="16">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <FontIcon Glyph="&#xE71B;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock x:Name="EmptyTitle" Text="No active links" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="EmptyHint" Text="Your links will appear here until they expire or you stop them." Style="{StaticResource Hint}"/>
-                            </StackPanel>
+                            <Button x:Name="StopAll" Click="StopAll_Click" Visibility="Collapsed" HorizontalAlignment="Right"
+                                Style="{StaticResource DangerButton}" Padding="11,4" CornerRadius="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Rectangle Width="7" Height="7" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource DangerIconBrush}"/>
+                                    <TextBlock x:Name="StopAllText" Text="Stop all" FontSize="12.5" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
-                    </Border>
-                    <StackPanel x:Name="Links" Spacing="6" Visibility="Collapsed"/>
-                    <Button Style="{StaticResource SettingsNavButton}" MinHeight="58" Padding="16,12" Click="Settings_Click">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <FontIcon Glyph="&#xE945;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock x:Name="TurboLabel" FontWeight="SemiBold" FontSize="13.5"/>
-                                <TextBlock x:Name="ExplorerLabel" Style="{StaticResource Hint}"/>
+
+                        <Border x:Name="Empty" Style="{StaticResource Card}" CornerRadius="12" Padding="24,26">
+                            <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                <Border x:Name="EmptyBadge" Width="42" Height="42" CornerRadius="11" BorderThickness="1"
+                                    HorizontalAlignment="Center" Margin="0,0,0,5">
+                                    <FontIcon Glyph="&#xE71B;" FontSize="17" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="EmptyTitle" Text="No active links" FontSize="14.5" FontWeight="SemiBold"
+                                    HorizontalAlignment="Center" TextAlignment="Center"/>
+                                <TextBlock x:Name="EmptyHint" Text="Your links will appear here until they expire or you stop them."
+                                    Style="{StaticResource Hint}" MaxWidth="360" HorizontalAlignment="Center" TextAlignment="Center"/>
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        </Grid>
-                    </Button>
+                        </Border>
+
+                        <StackPanel x:Name="Links" Spacing="8" Visibility="Collapsed"/>
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- SETTINGS PAGE (Hero is in HeroBar above) -->
@@ -199,47 +295,51 @@
                 <!-- SHARE COMPOSER PAGE (Hero + pin above; Cancel & Create link in FooterBar below) -->
                 <StackPanel x:Name="Form" Spacing="12" Visibility="Collapsed">
                     <StackPanel Spacing="5">
-                        <Border Style="{StaticResource SettingsCardBorder}">
-                            <Grid ColumnSpacing="14">
+                        <Border x:Name="ConnCard" Style="{StaticResource SettingsCardBorder}">
+                            <Grid x:Name="ConnGrid" ColumnSpacing="14">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock x:Name="ConnTitle" Text="Connection" FontWeight="SemiBold" FontSize="14"/>
                                     <TextBlock x:Name="ConnHint" Text="Network interface used to host this link." Style="{StaticResource Hint}"/>
                                 </StackPanel>
-                                <ComboBox x:Name="Networks" Grid.Column="1" Width="225" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="Networks" Grid.Row="0" Grid.Column="1" Width="225" VerticalAlignment="Center"/>
                             </Grid>
                         </Border>
 
-                        <Border Style="{StaticResource SettingsCardBorder}">
+                        <Border x:Name="ExpiresCard" Style="{StaticResource SettingsCardBorder}">
                             <StackPanel Spacing="10">
-                                <Grid ColumnSpacing="14">
+                                <Grid x:Name="ExpiresGrid" ColumnSpacing="14">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                                         <TextBlock x:Name="ExpiresTitle" Text="Expires in" FontWeight="SemiBold" FontSize="14"/>
                                         <TextBlock x:Name="ExpiresHint" Text="Link stops automatically after this time." Style="{StaticResource Hint}"/>
                                     </StackPanel>
-                                    <ComboBox x:Name="Lifetime" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Lifetime_Changed"/>
+                                    <ComboBox x:Name="Lifetime" Grid.Row="0" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Lifetime_Changed"/>
                                 </Grid>
-                                <Grid x:Name="Custom" ColumnSpacing="10" Visibility="Collapsed">
+                                <Grid x:Name="Custom" ColumnSpacing="10" RowSpacing="8" Visibility="Collapsed">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <CalendarDatePicker x:Name="ExpiryDay" Header="Expiration date" HorizontalAlignment="Stretch"/>
-                                    <TimePicker x:Name="ExpiryTime" Grid.Column="1" Header="Local time" HorizontalAlignment="Stretch"/>
+                                    <CalendarDatePicker x:Name="ExpiryDay" Grid.Row="0" Grid.Column="0" Header="Expiration date" MinWidth="0" HorizontalAlignment="Stretch"/>
+                                    <TimePicker x:Name="ExpiryTime" Grid.Row="0" Grid.Column="1" Header="Local time" MinWidth="0" HorizontalAlignment="Stretch"/>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
                         <Border x:Name="AccessCard" Style="{StaticResource SettingsCardBorder}">
-                            <Grid ColumnSpacing="14">
+                            <Grid x:Name="AccessGrid" ColumnSpacing="14">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock x:Name="PermissionsTitle" Text="Permissions" FontWeight="SemiBold" FontSize="14"/>
                                     <TextBlock x:Name="AccessHint" Text="Browse, preview, and download files or folder ZIPs." Style="{StaticResource Hint}"/>
                                 </StackPanel>
-                                <ComboBox x:Name="Access" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Access_Changed"/>
+                                <ComboBox x:Name="Access" Grid.Row="0" Grid.Column="1" Width="170" VerticalAlignment="Center" SelectionChanged="Access_Changed"/>
                             </Grid>
                         </Border>
 
-                        <Border Style="{StaticResource SettingsCardBorder}">
+                        <Border x:Name="ProtectCard" Style="{StaticResource SettingsCardBorder}">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
@@ -319,7 +419,7 @@
 
                         <Border Style="{StaticResource SettingsCardBorder}" Padding="0">
                             <StackPanel>
-                                <Grid Padding="16,13" ColumnSpacing="12">
+                                <Grid x:Name="ShareLinkGrid" Padding="16,13" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <StackPanel Spacing="3" VerticalAlignment="Center">
                                         <TextBlock x:Name="FieldShareLinkText" Text="SHARE LINK" Style="{StaticResource FieldLabel}"/>
@@ -336,7 +436,7 @@
 
                                 <StackPanel x:Name="BrowserPinSection" Visibility="Collapsed">
                                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
-                                    <Grid Padding="16,12" ColumnSpacing="8">
+                                    <Grid x:Name="BrowserPinGrid" Padding="16,12" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <StackPanel Spacing="3" VerticalAlignment="Center">
                                             <TextBlock x:Name="FieldPinText" Text="8-DIGIT PIN" Style="{StaticResource FieldLabel}"/>
@@ -358,15 +458,16 @@
 
                     <!-- LOCALSEND TAB -->
                     <StackPanel x:Name="LocalSendPanel" Spacing="12" Visibility="Collapsed">
-                        <Border Style="{StaticResource SettingsCardBorder}" Padding="16,13">
-                            <Grid ColumnSpacing="12">
+                        <Border x:Name="LocalSendStatusCard" Style="{StaticResource SettingsCardBorder}" Padding="16,13">
+                            <Grid x:Name="LocalSendStatusGrid" ColumnSpacing="12">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE701;" FontSize="17" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                                <StackPanel Grid.Column="1" Spacing="3">
+                                <FontIcon Grid.Row="0" Grid.Column="0" Glyph="&#xE701;" FontSize="17" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="3">
                                     <TextBlock x:Name="LocalSendStatusTitle" FontWeight="SemiBold" FontSize="13.5"/>
                                     <TextBlock x:Name="LocalSendStatusHint" Style="{StaticResource Hint}"/>
                                 </StackPanel>
-                                <Border Grid.Column="2" Style="{StaticResource PillBadge}" VerticalAlignment="Top">
+                                <Border x:Name="LocalSendAddrBorder" Grid.Row="0" Grid.Column="2" Style="{StaticResource PillBadge}" VerticalAlignment="Top">
                                     <TextBlock x:Name="LocalSendAddrBadge" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 </Border>
                             </Grid>
@@ -422,7 +523,9 @@
 
         <!-- Non-interfering floating bottom toast overlay (collapsed when closed so ThemeShadow never ghosts) -->
         <Grid x:Name="NoticeHost" Grid.Row="2" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="24,0,24,12" Canvas.ZIndex="20">
-            <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" CornerRadius="8"/>
+            <Border x:Name="NoticeSurface" CornerRadius="8">
+                <InfoBar x:Name="Notice" IsOpen="False" IsClosable="True" CornerRadius="8"/>
+            </Border>
         </Grid>
 
         <!-- Reserved sticky bottom footer bar for primary page actions -->
@@ -432,7 +535,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
-            <Grid Grid.Row="1" Padding="24,14,24,14">
+            <Grid x:Name="FooterContent" Grid.Row="1" Padding="24,14,24,14">
                 <!-- Share Composer footer actions -->
                 <Grid x:Name="FooterCompose" Visibility="Collapsed">
                     <Button x:Name="CancelComposeBtn" Content="Cancel" Click="Home_Click" Style="{StaticResource Choice}"/>
@@ -441,19 +544,50 @@
 
                 <!-- Share Result footer actions -->
                 <Grid x:Name="FooterResult" Visibility="Collapsed">
-                    <Button Style="{StaticResource DangerButton}" Click="Stop_Click">
+                    <Button x:Name="StopSharingBtn" Style="{StaticResource DangerButton}" Click="Stop_Click">
                         <StackPanel Orientation="Horizontal" Spacing="9">
                             <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{ThemeResource DangerIconBrush}"/>
                             <TextBlock x:Name="StopSharingBtnText" Text="Stop sharing" FontWeight="SemiBold"/>
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource Choice}" Click="Home_Click" HorizontalAlignment="Right">
+                    <Button x:Name="ManageLinksBtn" Style="{StaticResource Choice}" Click="Home_Click" HorizontalAlignment="Right">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE8FD;" FontSize="14"/>
                             <TextBlock x:Name="ManageLinksBtnText" Text="Manage links"/>
                         </StackPanel>
                     </Button>
                 </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Persistent bottom status bar -->
+        <Grid x:Name="StatusBar" Grid.Row="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="1"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Rectangle Style="{StaticResource DividerLine}"/>
+            <Grid x:Name="StatusBarSurface" Grid.Row="1" Padding="18,4,18,4" MinHeight="30">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="StatusBarLeft" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="StatusTurboBtn" Click="StatusTurbo_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
+                        <Path x:Name="StatusTurboIcon" Width="14" Height="14"
+                            Data="M 8.2 1.2 L 2.8 8.0 H 6.8 L 5.8 12.8 L 11.2 6.0 H 7.2 Z"
+                            StrokeThickness="1.25" StrokeLineJoin="Round"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="StatusBarRight" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="StatusLinksBtn" Click="StatusLinks_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon x:Name="StatusLinksIcon" Glyph="&#xE71B;" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StatusLinksCount" Text="0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </Grid>
         </Grid>
     </Grid>

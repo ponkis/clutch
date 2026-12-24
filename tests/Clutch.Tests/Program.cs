@@ -131,6 +131,9 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(null, fresh.AccentColor);
     AssertEqual("en", fresh.Language);
     AssertEqual(true, fresh.Animations);
+    AssertEqual(true, fresh.ShowStatusBar);
+    AssertEqual(null, fresh.WindowWidth);
+    AssertEqual(null, fresh.WindowHeight);
 
     // Older settings.json lacking Theme, AccentMode, Language, Animations
     var migrated = Preferences.Parse("""
@@ -145,14 +148,27 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual("system", migrated.AccentMode);
     AssertEqual("en", migrated.Language);
     AssertEqual(true, migrated.Animations, "Missing Animations field must default to true");
+    AssertEqual(true, migrated.ShowStatusBar, "Missing ShowStatusBar field must default to true");
     AssertEqual(true, migrated.For(ShareCategory.Folder).LocalSend, "Legacy Smb flag should migrate to LocalSend");
 
-    // Invalid theme/color values normalize cleanly
-    var sanitized = new Preferences(Theme: "neon", AccentMode: "custom", AccentColor: "not-a-hex", Animations: false).Normalized();
+    // Invalid theme/color/window-size values normalize cleanly
+    var sanitized = new Preferences(
+        Theme: "neon",
+        AccentMode: "custom",
+        AccentColor: "not-a-hex",
+        Animations: false,
+        WindowWidth: 100,
+        WindowHeight: 4000).Normalized();
     AssertEqual("system", sanitized.Theme);
     AssertEqual("system", sanitized.AccentMode, "Custom mode without valid hex must fall back to system");
     AssertEqual(null, sanitized.AccentColor);
     AssertEqual(false, sanitized.Animations);
+    AssertEqual(WindowSizing.MinWidthDip, sanitized.WindowWidth, "Too-small width should clamp to MinWidthDip");
+    AssertEqual(WindowSizing.MaxHeightDip, sanitized.WindowHeight, "Too-large height should clamp to MaxHeightDip");
+
+    var partialWindowSize = new Preferences(WindowWidth: 700, WindowHeight: 0).Normalized();
+    AssertEqual(null, partialWindowSize.WindowWidth, "Partial/invalid window size must clear both dimensions");
+    AssertEqual(null, partialWindowSize.WindowHeight);
 
     // Full save & read roundtrip
     string tempFile = Path.Combine(Path.GetTempPath(), $"clutch-prefs-{Guid.NewGuid():N}.json");
@@ -164,7 +180,10 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
             AccentMode: "custom",
             AccentColor: "#00998c",
             Language: "pt-BR",
-            Animations: false);
+            Animations: false,
+            ShowStatusBar: false,
+            WindowWidth: 740,
+            WindowHeight: 780);
         saved.Save(tempFile);
         var loaded = Preferences.Read(tempFile);
         AssertEqual("dark", loaded.Theme);
@@ -172,6 +191,9 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
         AssertEqual("#00998C", loaded.AccentColor);
         AssertEqual("pt-BR", loaded.Language);
         AssertEqual(false, loaded.Animations);
+        AssertEqual(false, loaded.ShowStatusBar);
+        AssertEqual(740, loaded.WindowWidth);
+        AssertEqual(780, loaded.WindowHeight);
     }
     finally
     {
@@ -219,6 +241,60 @@ Test("ShareCategories classification and capability flags", () =>
     Assert(!ShareCategories.SupportsWrite(ShareCategory.File));
     Assert(!ShareCategories.SupportsLocalSend(ShareCategory.Drive));
     Assert(ShareCategories.SupportsLocalSend(ShareCategory.Folder));
+});
+
+Test("WindowSizing bounds, DPI scaling, work-area capping, and responsive breakpoints", () =>
+{
+    Assert(WindowSizing.MinWidthDip < WindowSizing.DefaultWidthDip && WindowSizing.DefaultWidthDip < WindowSizing.MaxWidthDip);
+    Assert(WindowSizing.MinHeightDip < WindowSizing.DefaultHeightDip && WindowSizing.DefaultHeightDip < WindowSizing.MaxHeightDip);
+
+    AssertEqual(WindowSizing.DefaultDip, WindowSizing.ResolveInitialDip(null, null));
+    AssertEqual(new WindowSizeDip(WindowSizing.MinWidthDip, WindowSizing.MaxHeightDip), WindowSizing.ResolveInitialDip(200, 1400));
+
+    // 100% DPI on 1920x1040 work area
+    var bounds96 = WindowSizing.ComputeTrackBoundsPx(96, 1920, 1040);
+    AssertEqual(WindowSizing.MinWidthDip, bounds96.MinWidth);
+    AssertEqual(WindowSizing.MinHeightDip, bounds96.MinHeight);
+    AssertEqual(WindowSizing.MaxWidthDip, bounds96.MaxWidth);
+    AssertEqual(WindowSizing.MaxHeightDip, bounds96.MaxHeight);
+
+    // 150% DPI (144) on 1920x1040 work area (max height 860*1.5=1290 must clamp to 1040)
+    var bounds144 = WindowSizing.ComputeTrackBoundsPx(144, 1920, 1040);
+    AssertEqual(720, bounds144.MinWidth);
+    AssertEqual(810, bounds144.MinHeight);
+    AssertEqual(1230, bounds144.MaxWidth);
+    AssertEqual(1040, bounds144.MaxHeight);
+
+    // Tiny screen smaller than MinDip must keep min <= max
+    var tinyBounds = WindowSizing.ComputeTrackBoundsPx(144, 640, 600);
+    AssertEqual(640, tinyBounds.MinWidth);
+    AssertEqual(640, tinyBounds.MaxWidth);
+    AssertEqual(600, tinyBounds.MinHeight);
+    AssertEqual(600, tinyBounds.MaxHeight);
+
+    // DPI conversion roundtrip preserves DIP dimensions across monitors
+    var px144 = WindowSizing.ToPixelsClamped(new WindowSizeDip(700, 740), 144, 2560, 1400);
+    AssertEqual(new WindowSizePx(1050, 1110), px144);
+    AssertEqual(new WindowSizeDip(700, 740), WindowSizing.ToDipClamped(px144.Width, px144.Height, 144));
+
+    // Centering and clamping rect inside work area
+    var centered = WindowSizing.ComputeWindowRectPx(WindowSizing.DefaultDip, 96, 100, 50, 1200, 900, center: true);
+    AssertEqual(new WindowRectPx(390, 160, 620, 680), centered);
+    var clampedPos = WindowSizing.ComputeWindowRectPx(WindowSizing.DefaultDip, 96, 0, 0, 1200, 900, center: false, currentX: 900, currentY: 500);
+    AssertEqual(new WindowRectPx(580, 220, 620, 680), clampedPos);
+
+    // Responsive tiers across min, default, and max client sizes
+    var compact = WindowSizing.ClassifyTier(466, 533);
+    AssertEqual(WidthTier.Compact, compact.Width);
+    AssertEqual(HeightTier.Short, compact.Height);
+
+    var medium = WindowSizing.ClassifyTier(606, 673);
+    AssertEqual(WidthTier.Medium, medium.Width);
+    AssertEqual(HeightTier.Medium, medium.Height);
+
+    var expanded = WindowSizing.ClassifyTier(806, 853);
+    AssertEqual(WidthTier.Expanded, expanded.Width);
+    AssertEqual(HeightTier.Tall, expanded.Height);
 });
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
