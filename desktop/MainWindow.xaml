@@ -108,53 +108,135 @@
 
                 <!-- HOME PAGE -->
                 <StackPanel x:Name="Home" Spacing="16">
-                    <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="20,24" AllowDrop="True"
+                    <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="0" AllowDrop="True"
                         DragEnter="DropZone_DragEnter" DragOver="DropZone_DragOver" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop x:Name="DropZoneGrad0" Offset="0" Color="#232559ED"/>
-                                <GradientStop x:Name="DropZoneGrad1" Offset="0.65" Color="#113C88F7"/>
-                                <GradientStop x:Name="DropZoneGrad2" Offset="1" Color="#2251D2ED"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <StackPanel Spacing="5" HorizontalAlignment="Center">
-                            <Canvas x:Name="IllusGroup" Height="74" Width="126" Margin="0,0,0,6">
-                                <Ellipse x:Name="IllusDot1" Canvas.Left="5" Canvas.Top="24" Width="9" Height="9" StrokeThickness="2.5" Stroke="#729EFF"/>
-                                <Path x:Name="IllusPlus" Data="M109 9 L109 20 M103.5 14.5 L114.5 14.5" Stroke="#6694FF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                <Ellipse x:Name="IllusDot2" Canvas.Left="113" Canvas.Top="48" Height="6" Width="6" Fill="#53C6E6"/>
-                                <Path x:Name="IllusFolderBack" Data="M26 23 Q26 18 32 18 H49 L56 25 H91 Q97 25 97 31 V59 H26 Z" Fill="#234ADC"/>
-                                <Canvas x:Name="IllusPapers">
-                                    <Path x:Name="IllusBackPage" Data="M33 12 L75 3 Q80 2 81 7 L91 50 L44 60 Z" Fill="#99C1FF"/>
-                                    <Path x:Name="IllusFrontPage" Data="M42 10 H77 L88 21 V57 H42 Z" Fill="#F8FBFF"/>
-                                    <Path x:Name="IllusCorner" Data="M77 10 V21 H88 Z" Fill="#AAC9FF"/>
-                                    <Path x:Name="IllusLines" Data="M51 20 H68 M51 26 H76" Stroke="#8CAFF2" StrokeThickness="2.5" StrokeEndLineCap="Round" StrokeStartLineCap="Round"/>
-                                </Canvas>
-                                <Path Data="M25 36 Q25 31 30 31 H98 Q103 31 102 36 L98 60 Q97 66 91 66 H33 Q27 66 27 60 Z">
-                                    <Path.Fill>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
-                                            <GradientStop x:Name="IllusFolderFront0" Color="#56AFFD" Offset="0"/>
-                                            <GradientStop x:Name="IllusFolderFront1" Color="#2256ED" Offset="1"/>
+                        <StackPanel Spacing="0">
+                            <!-- Tactile recessed drop canvas -->
+                            <Grid x:Name="DropWell" Margin="10,10,10,10" CornerRadius="8"
+                                PointerEntered="DropWell_PointerEntered" PointerExited="DropWell_PointerExited"
+                                PointerCanceled="DropWell_PointerExited" PointerCaptureLost="DropWell_PointerExited">
+                                <!-- Soft top-down ambient accent glow -->
+                                <Border x:Name="DropWellGlow" CornerRadius="8" IsHitTestVisible="False">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                            <GradientStop x:Name="DropZoneGrad0" Offset="0" Color="#1A2559ED"/>
+                                            <GradientStop x:Name="DropZoneGrad1" Offset="0.58" Color="#072559ED"/>
+                                            <GradientStop x:Name="DropZoneGrad2" Offset="1" Color="#002559ED"/>
                                         </LinearGradientBrush>
-                                    </Path.Fill>
-                                </Path>
-                                <Path x:Name="IllusArrow" Data="M64 57 V41 M57 48 L64 41 L71 48" Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                            </Canvas>
-                            <TextBlock x:Name="DropTitle" Text="Drop files or folders here" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="DropSubtitle" Text="Drag one or more items, or press Ctrl+V to paste files, screenshots, or text." Style="{StaticResource Hint}" TextAlignment="Center"/>
-                            <StackPanel x:Name="DropButtons" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,12,0,0">
-                                <Button Style="{StaticResource Action}" Click="File_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A5;" FontSize="15"/><TextBlock x:Name="BtnFilesText" Text="Files"/></StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource Choice}" Click="Folder_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" FontSize="15"/><TextBlock x:Name="BtnFolderText" Text="Folder"/></StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource Choice}" Click="Drive_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xEDA2;" FontSize="15"/><TextBlock x:Name="BtnDriveText" Text="Drive"/><FontIcon Glyph="&#xE70D;" FontSize="11"/></StackPanel>
-                                </Button>
-                                <Button x:Name="BtnPath" Style="{StaticResource Choice}" Click="Path_Click" ToolTipService.ToolTip="Enter a local path" AutomationProperties.Name="Enter a local path">
-                                    <FontIcon Glyph="&#xE77F;" FontSize="15"/>
-                                </Button>
-                            </StackPanel>
+                                    </Border.Background>
+                                </Border>
+                                <!-- Animated hover / drag-active accent tint overlay -->
+                                <Border x:Name="DropWellActiveOverlay" CornerRadius="8" IsHitTestVisible="False"/>
+                                <!-- Crisp dashed drop-target border -->
+                                <Rectangle x:Name="DropWellDash" RadiusX="8" RadiusY="8" StrokeThickness="1.25"
+                                    StrokeDashArray="4.5,4.5" StrokeDashCap="Round" IsHitTestVisible="False"/>
+
+                                <StackPanel Padding="20,20,20,18" Spacing="4" HorizontalAlignment="Center">
+                                    <!-- Precision layered Fluent drop emblem -->
+                                    <Grid x:Name="DropHeroVisual" Width="116" Height="62" Margin="0,0,0,6">
+                                        <!-- Left tucked document card -->
+                                        <Grid x:Name="GhostCardLeftHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4,52,0">
+                                            <Border x:Name="GhostCardLeft" Width="30" Height="36" CornerRadius="6" BorderThickness="1"
+                                                RenderTransformOrigin="0.5,0.5">
+                                                <Border.RenderTransform>
+                                                    <RotateTransform Angle="-12"/>
+                                                </Border.RenderTransform>
+                                                <StackPanel VerticalAlignment="Center" Spacing="3.5" Margin="6,0">
+                                                    <Rectangle x:Name="GhostLineL1" Height="2.2" Width="12" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                    <Rectangle x:Name="GhostLineL2" Height="2.2" Width="16" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                    <Rectangle x:Name="GhostLineL3" Height="2.2" Width="9" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Right tucked media card -->
+                                        <Grid x:Name="GhostCardRightHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="52,4,0,0">
+                                            <Border x:Name="GhostCardRight" Width="30" Height="36" CornerRadius="6" BorderThickness="1"
+                                                RenderTransformOrigin="0.5,0.5">
+                                                <Border.RenderTransform>
+                                                    <RotateTransform Angle="12"/>
+                                                </Border.RenderTransform>
+                                                <StackPanel VerticalAlignment="Center" Spacing="4" Margin="6,0">
+                                                    <Border x:Name="GhostMediaBox" Height="12" CornerRadius="2.5"/>
+                                                    <Rectangle x:Name="GhostLineR1" Height="2.2" Width="12" RadiusX="1.1" RadiusY="1.1" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Outer translucent accent halo -->
+                                        <Border x:Name="DropBadgeHalo" Width="58" Height="58" CornerRadius="16" BorderThickness="1"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                                        <!-- Center elevated frosted accent squircle -->
+                                        <Border x:Name="DropBadge" Width="46" Height="46" CornerRadius="12" BorderThickness="1"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                                    <GradientStop x:Name="DropBadgeGrad0" Offset="0" Color="#FF323C5C"/>
+                                                    <GradientStop x:Name="DropBadgeGrad1" Offset="1" Color="#FF242B42"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                            <Canvas Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Path x:Name="DropTrayPath"
+                                                    Data="M 3.5 13.5 V 16.5 Q 3.5 18.5 5.5 18.5 H 16.5 Q 18.5 18.5 18.5 16.5 V 13.5"
+                                                    Stroke="#C8DCFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                <Canvas x:Name="DropArrowHost" Width="22" Height="22">
+                                                    <Path x:Name="DropArrowPath"
+                                                        Data="M 11 14 V 4 M 6.75 8.25 L 11 4 L 15.25 8.25"
+                                                        Stroke="#C8DCFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Canvas>
+                                        </Border>
+                                    </Grid>
+
+                                    <TextBlock x:Name="DropTitle" Text="Drop files or folders here" FontSize="17" FontWeight="SemiBold"
+                                        HorizontalAlignment="Center" TextAlignment="Center"/>
+                                    <TextBlock x:Name="DropSubtitle" Text="Drag one or more items, or press Ctrl+V to paste files, screenshots, or text."
+                                        Style="{StaticResource Hint}" MaxWidth="460" HorizontalAlignment="Center" TextAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Hairline separator -->
+                            <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+
+                            <!-- Full-width integrated quick-pick command dock -->
+                            <Border x:Name="DropButtons" CornerRadius="0,0,11,11" Padding="10,9">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Style="{StaticResource Action}" Click="File_Click"
+                                        HorizontalAlignment="Stretch" Height="34" Padding="12,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xE8A5;" FontSize="14"/>
+                                            <TextBlock x:Name="BtnFilesText" Text="Files" FontSize="13.5" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Style="{StaticResource Choice}" Click="Folder_Click"
+                                        HorizontalAlignment="Stretch" Height="34" Padding="12,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="14"/>
+                                            <TextBlock x:Name="BtnFolderText" Text="Folder" FontSize="13.5"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="2" Style="{StaticResource Choice}" Click="Drive_Click"
+                                        HorizontalAlignment="Stretch" Height="34" Padding="12,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xEDA2;" FontSize="14"/>
+                                            <TextBlock x:Name="BtnDriveText" Text="Drive" FontSize="13.5"/>
+                                            <FontIcon Glyph="&#xE70D;" FontSize="10" Margin="-2,1,0,0" Opacity="0.72"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="BtnPath" Grid.Column="3" Style="{StaticResource Choice}" Click="Path_Click"
+                                        Width="38" Height="34" Padding="0"
+                                        ToolTipService.ToolTip="Enter a local path" AutomationProperties.Name="Enter a local path">
+                                        <FontIcon Glyph="&#xE756;" FontSize="14"/>
+                                    </Button>
+                                </Grid>
+                            </Border>
                         </StackPanel>
                     </Border>
 

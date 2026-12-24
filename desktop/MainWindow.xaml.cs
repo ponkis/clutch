@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -186,10 +187,10 @@ public sealed partial class MainWindow : Window
     private Share? selected;
     private string[]? pendingTempFiles;
     private string? sessionDeviceName;
-    private Color accentColor;
+    private Color accentColor, dropDashRestColor, dropDashHoverColor, dropDashActiveColor;
     private uint lastDpi;
     private int lockedWidthPx, lockedHeightPx;
-    private bool exiting, asking, refreshing, busy, initialized, dropActive, heroElevated, applyingAppearance;
+    private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance;
 
     private bool AnimationsEnabled => settings.Animations;
 
@@ -242,9 +243,14 @@ public sealed partial class MainWindow : Window
         ExplorerMenu.DeduplicateLegacyIfModernActive();
 
         // Enable GPU compositor Translation animations on animated surfaces.
-        foreach (UIElement el in new UIElement[] { Home, SettingsView, Form, Result, BrowserPanel, LocalSendPanel, NoticeHost, IllusGroup, IllusPapers, DropButtons })
+        foreach (UIElement el in new UIElement[]
+        {
+            Home, SettingsView, Form, Result, BrowserPanel, LocalSendPanel, NoticeHost,
+            DropBadgeHalo, DropBadge, DropArrowHost, GhostCardLeftHost, GhostCardRightHost, DropButtons
+        })
             ElementCompositionPreview.SetIsTranslationEnabled(el, true);
         ElementCompositionPreview.GetElementVisual(HeroScrollDivider).Opacity = 0f;
+        ElementCompositionPreview.GetElementVisual(DropWellActiveOverlay).Opacity = 0f;
 
         ApplyFixedWindowSize(center: true);
         ApplyAnimationsSetting();
@@ -639,32 +645,123 @@ public sealed partial class MainWindow : Window
         Color accent = ToWinColor(ramp.Base);
         Color light1 = ToWinColor(ramp.Light1);
         Color light2 = ToWinColor(ramp.Light2);
-        Color light3 = ToWinColor(ramp.Light3);
         Color dark1 = ToWinColor(ramp.Dark1);
+        Color dark2 = ToWinColor(ramp.Dark2);
+        Color dark3 = ToWinColor(ramp.Dark3);
         accentColor = accent;
+        isLightTheme = isLight;
 
-        DropZoneGrad0.Color = WithAlpha(dark1, 0x2A);
-        DropZoneGrad1.Color = WithAlpha(accent, 0x15);
-        DropZoneGrad2.Color = WithAlpha(light2, 0x26);
-        if (dropActive)
-            DropZone.BorderBrush = new SolidColorBrush(accentColor);
+        // Recessed drop well surface + subtle top-down ambient spotlight
+        DropWell.Background = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x09, 0, 0, 0)
+            : Color.FromArgb(0x28, 0, 0, 0));
+        DropZoneGrad0.Color = WithAlpha(accent, isLight ? (byte)0x14 : (byte)0x1C);
+        DropZoneGrad1.Color = WithAlpha(accent, isLight ? (byte)0x05 : (byte)0x08);
+        DropZoneGrad2.Color = WithAlpha(accent, 0x00);
+        DropWellActiveOverlay.Background = new SolidColorBrush(WithAlpha(accent, isLight ? (byte)0x18 : (byte)0x24));
 
-        IllusDot1.Stroke = new SolidColorBrush(light1);
-        IllusPlus.Stroke = new SolidColorBrush(light1);
-        IllusDot2.Fill = new SolidColorBrush(light2);
-        IllusFolderBack.Fill = new SolidColorBrush(dark1);
-        IllusBackPage.Fill = new SolidColorBrush(Blend(light2, Colors.White, 0.25));
-        IllusFrontPage.Fill = new SolidColorBrush(Blend(Colors.White, light3, 0.14));
-        IllusCorner.Fill = new SolidColorBrush(Blend(light2, Colors.White, 0.15));
-        IllusLines.Stroke = new SolidColorBrush(light1);
-        IllusFolderFront0.Color = light1;
-        IllusFolderFront1.Color = accent;
+        // Dashed drop frame ramp (rest / hover / drag-active)
+        dropDashRestColor = WithAlpha(isLight ? dark1 : light2, isLight ? (byte)0x48 : (byte)0x44);
+        dropDashHoverColor = WithAlpha(isLight ? dark1 : light2, isLight ? (byte)0x7E : (byte)0x78);
+        dropDashActiveColor = isLight ? dark1 : light1;
+        ApplyDropBorderStrokes();
 
-        IllusArrow.Stroke = new SolidColorBrush(ToWinColor(AccentPalette.ContrastingForeground(ramp.Base)));
+        // Tucked glass mini-cards (neutral surface glass barely kissed by accent)
+        var ghostFill = new SolidColorBrush(isLight
+            ? Blend(Colors.White, accent, 0.04)
+            : Blend(Color.FromArgb(255, 42, 42, 48), accent, 0.08));
+        var ghostBorder = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x1E, 0, 0, 0)
+            : Color.FromArgb(0x24, 255, 255, 255));
+        var ghostDetail = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x24, 0, 0, 0)
+            : Color.FromArgb(0x2E, 255, 255, 255));
+        var ghostMediaFill = new SolidColorBrush(isLight
+            ? WithAlpha(dark1, 0x16)
+            : WithAlpha(light2, 0x20));
+
+        GhostCardLeft.Background = ghostFill;
+        GhostCardLeft.BorderBrush = ghostBorder;
+        GhostLineL1.Fill = ghostDetail;
+        GhostLineL2.Fill = ghostDetail;
+        GhostLineL3.Fill = ghostDetail;
+
+        GhostCardRight.Background = ghostFill;
+        GhostCardRight.BorderBrush = ghostBorder;
+        GhostMediaBox.Background = ghostMediaFill;
+        GhostLineR1.Fill = ghostDetail;
+
+        // Concentric frosted accent medallion + high-contrast vector glyph
+        DropBadgeHalo.Background = new SolidColorBrush(WithAlpha(accent, isLight ? (byte)0x14 : (byte)0x1E));
+        DropBadgeHalo.BorderBrush = new SolidColorBrush(WithAlpha(isLight ? dark1 : light2, isLight ? (byte)0x34 : (byte)0x3C));
+
+        if (isLight)
+        {
+            DropBadgeGrad0.Color = Blend(Colors.White, accent, 0.13);
+            DropBadgeGrad1.Color = Blend(Color.FromArgb(255, 244, 246, 250), accent, 0.24);
+            DropBadge.BorderBrush = new SolidColorBrush(WithAlpha(dark1, 0x4E));
+        }
+        else
+        {
+            DropBadgeGrad0.Color = Blend(Color.FromArgb(255, 40, 40, 46), accent, 0.34);
+            DropBadgeGrad1.Color = Blend(Color.FromArgb(255, 30, 30, 36), accent, 0.22);
+            DropBadge.BorderBrush = new SolidColorBrush(WithAlpha(light2, 0x66));
+        }
+
+        Color glyphColor = isLight
+            ? (ramp.Dark1.RelativeLuminance() > 0.32 ? dark3 : Blend(dark1, dark2, 0.30))
+            : Blend(light2, Colors.White, 0.32);
+        var glyphBrush = new SolidColorBrush(glyphColor);
+        DropTrayPath.Stroke = glyphBrush;
+        DropArrowPath.Stroke = glyphBrush;
+
+        UpdateDropSubtitle();
 
         ResultIconBadge.Background = new SolidColorBrush(WithAlpha(accent, 0x26));
         ResultItemIcon.Foreground = new SolidColorBrush(isLight ? dark1 : light2);
         HeroStatusDot.Fill = new SolidColorBrush(isLight ? dark1 : light2);
+    }
+
+    private void ApplyDropBorderStrokes()
+    {
+        if (dropActive)
+        {
+            DropZone.BorderBrush = new SolidColorBrush(WithAlpha(dropDashActiveColor, 0xCC));
+            DropWellDash.Stroke = new SolidColorBrush(dropDashActiveColor);
+            DropWellDash.StrokeThickness = 1.75;
+        }
+        else
+        {
+            DropZone.ClearValue(Border.BorderBrushProperty);
+            DropWellDash.Stroke = new SolidColorBrush(dropHover ? dropDashHoverColor : dropDashRestColor);
+            DropWellDash.StrokeThickness = 1.25;
+        }
+    }
+
+    private void UpdateDropSubtitle()
+    {
+        string text = dropActive ? Loc.Get("DropActiveSubtitle") : Loc.Get("DropSubtitle");
+        DropSubtitle.Inlines.Clear();
+        const string shortcut = "Ctrl+V";
+        int idx = text.IndexOf(shortcut, StringComparison.Ordinal);
+        if (idx < 0)
+        {
+            DropSubtitle.Inlines.Add(new Run { Text = text });
+            return;
+        }
+        if (idx > 0)
+            DropSubtitle.Inlines.Add(new Run { Text = text[..idx] });
+        DropSubtitle.Inlines.Add(new Run
+        {
+            Text = shortcut,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(isLightTheme
+                ? Color.FromArgb(0xE4, 0, 0, 0)
+                : Color.FromArgb(0xEC, 255, 255, 255))
+        });
+        int after = idx + shortcut.Length;
+        if (after < text.Length)
+            DropSubtitle.Inlines.Add(new Run { Text = text[after..] });
     }
 
     private static RgbColor ToRgb(Color c) => new(c.R, c.G, c.B);
@@ -710,7 +807,7 @@ public sealed partial class MainWindow : Window
         HeroSettingsBtnText.Text = Loc.Get("Settings");
 
         DropTitle.Text = dropActive ? Loc.Get("DropActiveTitle") : Loc.Get("DropTitle");
-        DropSubtitle.Text = dropActive ? Loc.Get("DropActiveSubtitle") : Loc.Get("DropSubtitle");
+        UpdateDropSubtitle();
         BtnFilesText.Text = Loc.Get("Files");
         BtnFolderText.Text = Loc.Get("Folder");
         BtnDriveText.Text = Loc.Get("Drive");
@@ -1351,6 +1448,9 @@ public sealed partial class MainWindow : Window
     }
 
     // --- Calm, Subtle GPU Composition DropZone Animation ---
+    private void DropWell_PointerEntered(object sender, PointerRoutedEventArgs e) => SetDropHoverState(true);
+    private void DropWell_PointerExited(object sender, PointerRoutedEventArgs e) => SetDropHoverState(false);
+
     private void DropZone_DragEnter(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
@@ -1379,74 +1479,113 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private void SetDropHoverState(bool hovering)
+    {
+        if (dropHover == hovering) return;
+        dropHover = hovering;
+        if (!dropActive)
+            AnimateDropSurface();
+    }
+
     private void SetDropVisualState(bool active)
     {
         if (dropActive == active) return;
         dropActive = active;
 
-        if (active)
-        {
-            DropZone.BorderBrush = new SolidColorBrush(accentColor);
-            DropTitle.Text = Loc.Get("DropActiveTitle");
-            DropSubtitle.Text = Loc.Get("DropActiveSubtitle");
-            DropButtons.IsHitTestVisible = false;
-        }
-        else
-        {
-            DropZone.ClearValue(Border.BorderBrushProperty);
-            DropTitle.Text = Loc.Get("DropTitle");
-            DropSubtitle.Text = Loc.Get("DropSubtitle");
-            DropButtons.IsHitTestVisible = true;
-        }
+        DropTitle.Text = active ? Loc.Get("DropActiveTitle") : Loc.Get("DropTitle");
+        UpdateDropSubtitle();
+        DropButtons.IsHitTestVisible = !active;
+        AnimateDropSurface();
+    }
 
-        var illusVis = ElementCompositionPreview.GetElementVisual(IllusGroup);
-        var papersVis = ElementCompositionPreview.GetElementVisual(IllusPapers);
+    private void AnimateDropSurface()
+    {
+        ApplyDropBorderStrokes();
+
+        bool active = dropActive;
+        bool hover = !active && dropHover;
+
+        var overlayVis = ElementCompositionPreview.GetElementVisual(DropWellActiveOverlay);
+        var haloVis = ElementCompositionPreview.GetElementVisual(DropBadgeHalo);
+        var badgeVis = ElementCompositionPreview.GetElementVisual(DropBadge);
+        var arrowVis = ElementCompositionPreview.GetElementVisual(DropArrowHost);
+        var leftVis = ElementCompositionPreview.GetElementVisual(GhostCardLeftHost);
+        var rightVis = ElementCompositionPreview.GetElementVisual(GhostCardRightHost);
         var btnVis = ElementCompositionPreview.GetElementVisual(DropButtons);
-        illusVis.CenterPoint = new Vector3((float)IllusGroup.Width / 2f, (float)IllusGroup.Height / 2f, 0f);
+
+        haloVis.CenterPoint = new Vector3((float)DropBadgeHalo.Width / 2f, (float)DropBadgeHalo.Height / 2f, 0f);
+        badgeVis.CenterPoint = new Vector3((float)DropBadge.Width / 2f, (float)DropBadge.Height / 2f, 0f);
+
+        float targetOverlayOpacity = active ? 1.0f : (hover ? 0.28f : 0.0f);
+        Vector3 targetHaloScale = active ? new Vector3(1.13f, 1.13f, 1f) : (hover ? new Vector3(1.04f, 1.04f, 1f) : Vector3.One);
+        Vector3 targetHaloMove = active ? new Vector3(0f, -2f, 0f) : Vector3.Zero;
+        Vector3 targetBadgeScale = active ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
+        Vector3 targetBadgeMove = active ? new Vector3(0f, -3.5f, 0f) : (hover ? new Vector3(0f, -1f, 0f) : Vector3.Zero);
+        Vector3 targetArrowMove = active ? new Vector3(0f, -2.5f, 0f) : (hover ? new Vector3(0f, -1.2f, 0f) : Vector3.Zero);
+        Vector3 targetLeftMove = active ? new Vector3(-7f, -2.5f, 0f) : (hover ? new Vector3(-2f, -0.5f, 0f) : Vector3.Zero);
+        Vector3 targetRightMove = active ? new Vector3(7f, -2.5f, 0f) : (hover ? new Vector3(2f, -0.5f, 0f) : Vector3.Zero);
+        float targetBtnOpacity = active ? 0.32f : 1.0f;
 
         if (!AnimationsEnabled)
         {
-            illusVis.StopAnimation("Scale");
-            illusVis.StopAnimation("Translation");
-            papersVis.StopAnimation("Translation");
+            overlayVis.StopAnimation("Opacity");
+            haloVis.StopAnimation("Scale");
+            haloVis.StopAnimation("Translation");
+            badgeVis.StopAnimation("Scale");
+            badgeVis.StopAnimation("Translation");
+            arrowVis.StopAnimation("Translation");
+            leftVis.StopAnimation("Translation");
+            rightVis.StopAnimation("Translation");
             btnVis.StopAnimation("Opacity");
-            btnVis.StopAnimation("Translation");
-            illusVis.Scale = active ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
-            illusVis.Properties.InsertVector3("Translation", active ? new Vector3(0f, -4f, 0f) : Vector3.Zero);
-            papersVis.Properties.InsertVector3("Translation", active ? new Vector3(0f, -3f, 0f) : Vector3.Zero);
-            btnVis.Opacity = active ? 0.0f : 1.0f;
-            btnVis.Properties.InsertVector3("Translation", active ? new Vector3(0f, 6f, 0f) : Vector3.Zero);
+
+            overlayVis.Opacity = targetOverlayOpacity;
+            haloVis.Scale = targetHaloScale;
+            haloVis.Properties.InsertVector3("Translation", targetHaloMove);
+            badgeVis.Scale = targetBadgeScale;
+            badgeVis.Properties.InsertVector3("Translation", targetBadgeMove);
+            arrowVis.Properties.InsertVector3("Translation", targetArrowMove);
+            leftVis.Properties.InsertVector3("Translation", targetLeftMove);
+            rightVis.Properties.InsertVector3("Translation", targetRightMove);
+            btnVis.Opacity = targetBtnOpacity;
             return;
         }
 
-        var comp = illusVis.Compositor;
-
-        var scaleSpring = comp.CreateSpringVector3Animation();
-        scaleSpring.FinalValue = active ? new Vector3(1.06f, 1.06f, 1f) : Vector3.One;
-        scaleSpring.DampingRatio = 0.78f;
-        scaleSpring.Period = TimeSpan.FromMilliseconds(50);
-        illusVis.StartAnimation("Scale", scaleSpring);
-
-        var liftSpring = comp.CreateSpringVector3Animation();
-        liftSpring.FinalValue = active ? new Vector3(0f, -4f, 0f) : Vector3.Zero;
-        liftSpring.DampingRatio = 0.80f;
-        liftSpring.Period = TimeSpan.FromMilliseconds(50);
-        illusVis.StartAnimation("Translation", liftSpring);
-
+        var comp = badgeVis.Compositor;
         var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f));
-        var papersLift = comp.CreateVector3KeyFrameAnimation();
-        papersLift.Duration = TimeSpan.FromMilliseconds(240);
-        papersLift.InsertKeyFrame(1.0f, active ? new Vector3(0f, -3f, 0f) : Vector3.Zero, ease);
-        papersVis.StartAnimation("Translation", papersLift);
+
+        static SpringVector3NaturalMotionAnimation SpringTo(Compositor c, Vector3 final, float damping = 0.78f, int periodMs = 48)
+        {
+            var anim = c.CreateSpringVector3Animation();
+            anim.FinalValue = final;
+            anim.DampingRatio = damping;
+            anim.Period = TimeSpan.FromMilliseconds(periodMs);
+            return anim;
+        }
+
+        var overlayFade = comp.CreateScalarKeyFrameAnimation();
+        overlayFade.Duration = TimeSpan.FromMilliseconds(180);
+        overlayFade.InsertKeyFrame(1.0f, targetOverlayOpacity, ease);
+        overlayVis.StartAnimation("Opacity", overlayFade);
+
+        haloVis.StartAnimation("Scale", SpringTo(comp, targetHaloScale, 0.76f, 52));
+        haloVis.StartAnimation("Translation", SpringTo(comp, targetHaloMove, 0.80f, 50));
+        badgeVis.StartAnimation("Scale", SpringTo(comp, targetBadgeScale, 0.78f, 48));
+        badgeVis.StartAnimation("Translation", SpringTo(comp, targetBadgeMove, 0.80f, 46));
+        arrowVis.StartAnimation("Translation", SpringTo(comp, targetArrowMove, 0.74f, 44));
+
+        var leftAnim = comp.CreateVector3KeyFrameAnimation();
+        leftAnim.Duration = TimeSpan.FromMilliseconds(220);
+        leftAnim.InsertKeyFrame(1.0f, targetLeftMove, ease);
+        leftVis.StartAnimation("Translation", leftAnim);
+
+        var rightAnim = comp.CreateVector3KeyFrameAnimation();
+        rightAnim.Duration = TimeSpan.FromMilliseconds(220);
+        rightAnim.InsertKeyFrame(1.0f, targetRightMove, ease);
+        rightVis.StartAnimation("Translation", rightAnim);
 
         var btnFade = comp.CreateScalarKeyFrameAnimation();
-        btnFade.Duration = TimeSpan.FromMilliseconds(200);
-        btnFade.InsertKeyFrame(1.0f, active ? 0.0f : 1.0f, ease);
+        btnFade.Duration = TimeSpan.FromMilliseconds(180);
+        btnFade.InsertKeyFrame(1.0f, targetBtnOpacity, ease);
         btnVis.StartAnimation("Opacity", btnFade);
-
-        var btnShift = comp.CreateVector3KeyFrameAnimation();
-        btnShift.Duration = TimeSpan.FromMilliseconds(220);
-        btnShift.InsertKeyFrame(1.0f, active ? new Vector3(0f, 6f, 0f) : Vector3.Zero, ease);
-        btnVis.StartAnimation("Translation", btnShift);
     }
 }
