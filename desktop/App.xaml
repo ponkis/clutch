@@ -215,12 +215,13 @@
             </Style>
             <Style x:Key="StatusBarButton" TargetType="Button">
                 <Setter Property="Height" Value="24"/>
-                <Setter Property="Padding" Value="10,0"/>
-                <Setter Property="CornerRadius" Value="12"/>
+                <Setter Property="MinWidth" Value="28"/>
+                <Setter Property="Padding" Value="6,0"/>
+                <Setter Property="CornerRadius" Value="5"/>
                 <Setter Property="Background" Value="Transparent"/>
-                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="Transparent"/>
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="BorderThickness" Value="0"/>
                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
                 <Setter Property="Template">
@@ -266,12 +267,13 @@
             </Style>
             <Style x:Key="StatusBarCautionButton" TargetType="Button">
                 <Setter Property="Height" Value="24"/>
-                <Setter Property="Padding" Value="10,0"/>
-                <Setter Property="CornerRadius" Value="12"/>
+                <Setter Property="MinWidth" Value="28"/>
+                <Setter Property="Padding" Value="6,0"/>
+                <Setter Property="CornerRadius" Value="5"/>
                 <Setter Property="Background" Value="{ThemeResource CautionFillBrush}"/>
-                <Setter Property="BorderBrush" Value="{ThemeResource CautionBorderBrush}"/>
+                <Setter Property="BorderBrush" Value="Transparent"/>
                 <Setter Property="Foreground" Value="{ThemeResource CautionIconBrush}"/>
-                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="BorderThickness" Value="0"/>
                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
                 <Setter Property="Template">

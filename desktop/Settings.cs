@@ -264,11 +264,11 @@ public sealed partial class MainWindow
                 string status = await ExplorerMenu.SetEnabledAsync(on);
                 Message(status);
             }));
-        SettingsCards.Children.Add(ToggleCard(
+        SettingsCards.Children.Add(AsyncToggleCard(
             Loc.Get("TurboModeTitle"),
             Loc.Get("TurboModeDesc"),
             settings.Turbo,
-            on => SetTurboEnabled(on, syncSettingsPage: false)));
+            on => SetTurboEnabledAsync(on, syncSettingsPage: false)));
 
         // Language picker + Open translations folder button
         var languages = Loc.Languages;
@@ -962,7 +962,10 @@ public sealed partial class MainWindow
     private Border ToggleCard(string title, string description, bool initial, Action<bool> onChanged) =>
         AsyncToggleCard(title, description, initial, on => { onChanged(on); return Task.CompletedTask; });
 
-    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task> onChanged)
+    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task> onChanged) =>
+        AsyncToggleCard(title, description, initial, async on => { await onChanged(on); return true; });
+
+    private Border AsyncToggleCard(string title, string description, bool initial, Func<bool, Task<bool>> onChanged)
     {
         var state = new TextBlock
         {
@@ -989,7 +992,13 @@ public sealed partial class MainWindow
             toggle.IsEnabled = false;
             try
             {
-                await onChanged(next);
+                if (!await onChanged(next))
+                {
+                    suppress = true;
+                    toggle.IsOn = !next;
+                    state.Text = toggle.IsOn ? Loc.Get("On") : Loc.Get("Off");
+                    suppress = false;
+                }
             }
             catch (Exception ex)
             {

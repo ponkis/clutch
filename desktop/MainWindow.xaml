@@ -267,15 +267,11 @@
 
                         <Border x:Name="Empty" Style="{StaticResource Card}" CornerRadius="12" Padding="24,26">
                             <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                <Grid Width="48" Height="48" HorizontalAlignment="Center" Margin="0,0,0,4">
-                                    <Border x:Name="EmptyBadge" Width="42" Height="42" CornerRadius="11" BorderThickness="1"
-                                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE71B;" FontSize="17" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <Ellipse x:Name="EmptyStandbyDot" Width="9" Height="9" StrokeThickness="1.75"
-                                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"/>
-                                </Grid>
+                                <Border x:Name="EmptyBadge" Width="42" Height="42" CornerRadius="11" BorderThickness="1"
+                                    HorizontalAlignment="Center" Margin="0,0,0,5">
+                                    <FontIcon Glyph="&#xE71B;" FontSize="17" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
                                 <TextBlock x:Name="EmptyTitle" Text="No active links" FontSize="14.5" FontWeight="SemiBold"
                                     HorizontalAlignment="Center" TextAlignment="Center"/>
                                 <TextBlock x:Name="EmptyHint" Text="Your links will appear here until they expire or you stop them."
@@ -560,22 +556,24 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Rectangle Style="{StaticResource DividerLine}"/>
-            <Grid x:Name="StatusBarSurface" Grid.Row="1" Padding="24,6,24,6" MinHeight="34">
+            <Grid x:Name="StatusBarSurface" Grid.Row="1" Padding="18,4,18,4" MinHeight="30">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel x:Name="StatusBarLeft" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <StackPanel x:Name="StatusBarLeft" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <Button x:Name="StatusTurboBtn" Click="StatusTurbo_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="StatusTurboIcon" Glyph="&#xE945;" FontSize="11.5" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="StatusTurboLabel" Text="Turbo mode" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <TextBlock Text="·" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="StatusTurboState" Text="Off" FontSize="11.5" VerticalAlignment="Center"/>
+                        <FontIcon x:Name="StatusTurboIcon" Glyph="&#xE945;" FontSize="13" VerticalAlignment="Center"/>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="StatusBarRight" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="StatusLinksBtn" Click="StatusLinks_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon x:Name="StatusLinksIcon" Glyph="&#xE71B;" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StatusLinksCount" Text="0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
-                <StackPanel x:Name="StatusBarRight" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
             </Grid>
         </Grid>
     </Grid>

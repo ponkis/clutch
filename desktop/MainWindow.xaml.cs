@@ -731,16 +731,11 @@ public sealed partial class MainWindow : Window
         EmptyBadge.BorderBrush = new SolidColorBrush(isLight
             ? Color.FromArgb(0x18, 0, 0, 0)
             : Color.FromArgb(0x1E, 255, 255, 255));
-        EmptyStandbyDot.Fill = new SolidColorBrush(isLight
-            ? Color.FromArgb(255, 249, 249, 251)
-            : Color.FromArgb(255, 42, 42, 46));
-        EmptyStandbyDot.Stroke = new SolidColorBrush(isLight
-            ? Color.FromArgb(0x42, 0, 0, 0)
-            : Color.FromArgb(0x46, 255, 255, 255));
 
         StatusBarSurface.Background = new SolidColorBrush(isLight
             ? Color.FromArgb(0x07, 0, 0, 0)
             : Color.FromArgb(0x20, 0, 0, 0));
+        UpdateStatusBar();
 
         if (live.Length > 0 && Home.Visibility == Visibility.Visible)
             RenderActiveLinksList();
@@ -1204,27 +1199,89 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStatusBar()
     {
-        StatusTurboLabel.Text = Loc.Get("TurboModeTitle");
-        StatusTurboState.Text = settings.Turbo ? Loc.Get("On") : Loc.Get("Off");
         StatusTurboBtn.Style = (Style)Application.Current.Resources[settings.Turbo ? "StatusBarCautionButton" : "StatusBarButton"];
-        ToolTipService.SetToolTip(StatusTurboBtn, Loc.Get("TurboModeDesc"));
-        AutomationProperties.SetName(StatusTurboBtn, $"{Loc.Get("TurboModeTitle")}: {(settings.Turbo ? Loc.Get("On") : Loc.Get("Off"))}");
+        string turboState = settings.Turbo ? Loc.Get("TurboOn") : Loc.Get("TurboOff");
+        ToolTipService.SetToolTip(StatusTurboBtn, $"{turboState}\n{Loc.Get("TurboModeDesc")}");
+        AutomationProperties.SetName(StatusTurboBtn, turboState);
+
+        StatusLinksCount.Text = live.Length.ToString();
+        if (live.Length > 0)
+        {
+            var accentBrush = new SolidColorBrush(liveAccentColor);
+            StatusLinksIcon.Foreground = accentBrush;
+            StatusLinksCount.Foreground = accentBrush;
+        }
+        else
+        {
+            StatusLinksIcon.ClearValue(IconElement.ForegroundProperty);
+            StatusLinksCount.ClearValue(TextBlock.ForegroundProperty);
+        }
+        string linksTip = live.Length == 0 ? Loc.Get("NoActiveLinks") : Loc.Get("ActiveLinksCount", live.Length);
+        ToolTipService.SetToolTip(StatusLinksBtn, linksTip);
+        AutomationProperties.SetName(StatusLinksBtn, linksTip);
     }
 
-    private void SetTurboEnabled(bool enabled, bool syncSettingsPage = true)
+    private async Task<bool> SetTurboEnabledAsync(bool enabled, bool syncSettingsPage = true)
     {
-        if (settings.Turbo == enabled) return;
+        if (settings.Turbo == enabled) return true;
+        if (enabled)
+        {
+            if (asking) return false;
+            asking = true;
+            try
+            {
+                var body = new Grid { ColumnSpacing = 12, MaxWidth = 420 };
+                body.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                body.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+                var icon = new FontIcon
+                {
+                    Glyph = "\uE7BA",
+                    FontSize = 20,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    Style = (Style)Application.Current.Resources["CautionIcon"]
+                };
+                var text = new TextBlock
+                {
+                    Text = Loc.Get("TurboConfirmBody"),
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 13.5
+                };
+                Grid.SetColumn(text, 1);
+                body.Children.Add(icon);
+                body.Children.Add(text);
+
+                var dialog = CreateDialog(
+                    Loc.Get("TurboConfirmTitle"),
+                    body,
+                    Loc.Get("TurboConfirmEnable"),
+                    Loc.Get("Cancel"));
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                    return false;
+            }
+            finally
+            {
+                asking = false;
+            }
+        }
+
         SaveSettings(settings with { Turbo = enabled });
         UpdateStatusBar();
         if (syncSettingsPage && SettingsView.Visibility == Visibility.Visible && settingsRoute == SettingsRoute.General)
             RenderSettingsPage(animate: false, back: false);
-        if (enabled)
-            Message(Loc.Get("TurboEnabledWarning"), InfoBarSeverity.Warning);
-        else
-            Message(Loc.Get("TurboDisabled"), InfoBarSeverity.Informational);
+        Message(
+            enabled ? Loc.Get("TurboEnabled") : Loc.Get("TurboDisabled"),
+            enabled ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+        return true;
     }
 
-    private void StatusTurbo_Click(object sender, RoutedEventArgs e) => SetTurboEnabled(!settings.Turbo);
+    private async void StatusTurbo_Click(object sender, RoutedEventArgs e) => await SetTurboEnabledAsync(!settings.Turbo);
+
+    private async void StatusLinks_Click(object sender, RoutedEventArgs e)
+    {
+        if (Home.Visibility != Visibility.Visible)
+            await Run(() => ShowHome(back: true));
+    }
 
     private void RenderActiveLinksList()
     {
@@ -1237,6 +1294,7 @@ public sealed partial class MainWindow : Window
         StopAll.Visibility = When(live.Length > 1);
         Links.Children.Clear();
         foreach (var item in live) Links.Children.Add(LinkRow(item));
+        UpdateStatusBar();
     }
 
     private async Task ShowHome(bool back)
@@ -1267,6 +1325,7 @@ public sealed partial class MainWindow : Window
 
         bool changed = force || !live.SequenceEqual(items);
         live = items;
+        UpdateStatusBar();
         if (selected != null && live.All(item => item.Id != selected.Id))
         {
             await ShowHome(back: true);

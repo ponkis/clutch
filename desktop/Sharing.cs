@@ -194,6 +194,7 @@ public sealed partial class MainWindow
             pendingTempFiles = null;
         }
         live = [share, .. live];
+        UpdateStatusBar();
         timer.Start();
         await ShowLink(share, autoCopy);
     }
