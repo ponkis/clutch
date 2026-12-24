@@ -340,10 +340,11 @@ public sealed partial class MainWindow
         var nameBox = new TextBox
         {
             Text = initialName,
-            MaxLength = Preferences.MaxDeviceNameLength,
+            MaxLength = InputSanitizer.MaxDeviceNameLength,
             PlaceholderText = Loc.Get("DeviceNamePlaceholder"),
             VerticalAlignment = VerticalAlignment.Center
         };
+        AttachInputFilter(nameBox, InputSanitizer.SanitizeDeviceNameInput);
         AutomationProperties.SetName(nameBox, Loc.Get("DeviceNameTitle"));
 
         var saveBtn = new Button
@@ -356,6 +357,28 @@ public sealed partial class MainWindow
             IsEnabled = false
         };
 
+        var randomizeIcon = new FontIcon
+        {
+            Glyph = "\uE8B1",
+            FontSize = 14,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var randomizeRing = new ProgressRing
+        {
+            Width = 16,
+            Height = 16,
+            MinWidth = 16,
+            MinHeight = 16,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsActive = false,
+            Visibility = Visibility.Collapsed
+        };
+        var randomizeContent = new Grid { Width = 18, Height = 18 };
+        randomizeContent.Children.Add(randomizeIcon);
+        randomizeContent.Children.Add(randomizeRing);
+
         var randomizeBtn = new Button
         {
             Style = (Style)Application.Current.Resources["Choice"],
@@ -363,7 +386,7 @@ public sealed partial class MainWindow
             Height = 32,
             Padding = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new FontIcon { Glyph = "\uE8B1", FontSize = 14 }
+            Content = randomizeContent
         };
         ToolTipService.SetToolTip(randomizeBtn, Loc.Get("RandomizeDeviceName"));
         AutomationProperties.SetName(randomizeBtn, Loc.Get("RandomizeDeviceName"));
@@ -377,6 +400,7 @@ public sealed partial class MainWindow
             saveBtn.IsEnabled = false;
             randomizeBtn.IsEnabled = false;
             nameBox.IsEnabled = false;
+            using var loading = BeginGlobalLoading();
             try
             {
                 string? normalized = Preferences.NormalizeDeviceName(nameBox.Text);
@@ -422,28 +446,29 @@ public sealed partial class MainWindow
             if (updating) return;
             updating = true;
             saveBtn.IsEnabled = false;
-            randomizeBtn.IsEnabled = false;
             nameBox.IsEnabled = false;
             try
             {
-                var info = await host.Send<SessionInfo>(new { op = "randomizeDeviceName" });
-                sessionDeviceName = info.DeviceName;
-                host.ConfigureDeviceName(info.DeviceName);
-                SaveSettings(settings with { DeviceName = info.DeviceName });
-                committedText = info.DeviceName;
-                nameBox.Text = info.DeviceName;
-                modeLabel.Text = Loc.Get("DeviceNameModeSaved");
-                Message(Loc.Get("DeviceNameUpdated", info.DeviceName));
-            }
-            catch (Exception ex)
-            {
-                ShowError(ex);
+                await RunButtonLoadingAsync(randomizeBtn, randomizeIcon, randomizeRing, async _ =>
+                {
+                    try
+                    {
+                        var info = await host.Send<SessionInfo>(new { op = "randomizeDeviceName" });
+                        sessionDeviceName = info.DeviceName;
+                        host.ConfigureDeviceName(info.DeviceName);
+                        SaveSettings(settings with { DeviceName = info.DeviceName });
+                        committedText = info.DeviceName;
+                        nameBox.Text = info.DeviceName;
+                        modeLabel.Text = Loc.Get("DeviceNameModeSaved");
+                        Message(Loc.Get("DeviceNameUpdated", info.DeviceName));
+                    }
+                    catch (Exception ex) { ShowError(ex); }
+                });
             }
             finally
             {
                 updating = false;
                 nameBox.IsEnabled = true;
-                randomizeBtn.IsEnabled = true;
                 saveBtn.IsEnabled = IsDirty();
             }
         }
@@ -497,25 +522,84 @@ public sealed partial class MainWindow
 
         var networkPicker = new ComboBox
         {
-            Width = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 260 : 230),
+            Width = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 235 : 205),
             HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
         };
         networkPicker.ItemsSource = cachedNetworks;
         networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
             ?? cachedNetworks.FirstOrDefault();
+        bool refreshingNetworks = false;
         networkPicker.SelectionChanged += (_, _) =>
         {
+            if (refreshingNetworks) return;
             if (networkPicker.SelectedItem is Network net && net.Ip != settings.Ip)
             {
                 SaveSettings(settings with { Ip = net.Ip });
                 Message(Loc.Get("DefaultNetworkSet", net.DisplayName));
             }
         };
+
+        var refreshNetIcon = new FontIcon
+        {
+            Glyph = "\uE72C",
+            FontSize = 13,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var refreshNetRing = new ProgressRing
+        {
+            Width = 16,
+            Height = 16,
+            MinWidth = 16,
+            MinHeight = 16,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsActive = false,
+            Visibility = Visibility.Collapsed
+        };
+        var refreshNetContent = new Grid { Width = 18, Height = 18 };
+        refreshNetContent.Children.Add(refreshNetIcon);
+        refreshNetContent.Children.Add(refreshNetRing);
+        var refreshNetBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["Choice"],
+            Width = 34,
+            Height = 32,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = refreshNetContent
+        };
+        ToolTipService.SetToolTip(refreshNetBtn, Loc.Get("Refresh"));
+        AutomationProperties.SetName(refreshNetBtn, Loc.Get("Refresh"));
+        refreshNetBtn.Click += async (_, _) =>
+        {
+            await RunButtonLoadingAsync(refreshNetBtn, refreshNetIcon, refreshNetRing, async _ =>
+            {
+                refreshingNetworks = true;
+                try
+                {
+                    cachedNetworks = await host.Send<Network[]>(new { op = "networks" });
+                    networkPicker.ItemsSource = cachedNetworks;
+                    networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
+                        ?? cachedNetworks.FirstOrDefault();
+                }
+                catch (Exception ex) { ShowError(ex); }
+                finally { refreshingNetworks = false; }
+            });
+        };
+
+        var networkControl = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        networkControl.ColumnDefinitions.Add(new() { Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        networkControl.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(refreshNetBtn, 1);
+        networkControl.Children.Add(networkPicker);
+        networkControl.Children.Add(refreshNetBtn);
+
         SettingsCards.Children.Add(ControlCard(
             Loc.Get("DefaultConnection"),
             Loc.Get("DefaultConnectionDesc"),
-            networkPicker,
+            networkControl,
             stackInCompact: true));
         SettingsCards.Children.Add(CautionCard(
             Loc.Get("CautionTitle"),
@@ -845,6 +929,27 @@ public sealed partial class MainWindow
             actionLabel = Loc.Get("CheckForUpdates");
         }
 
+        UIElement actionLeading = checkingUpdates && !backgroundDownloading
+            ? new Grid
+            {
+                Width = 18,
+                Height = 18,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new ProgressRing
+                    {
+                        Width = 16,
+                        Height = 16,
+                        MinWidth = 16,
+                        MinHeight = 16,
+                        IsActive = true,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                }
+            }
+            : new FontIcon { Glyph = (readyUpdate != null || backgroundDownloading) ? "\uE896" : "\uE895", FontSize = 13.5 };
         var actionBtn = new Button
         {
             Style = (Style)Application.Current.Resources[accentAction ? "Action" : "Choice"],
@@ -858,7 +963,7 @@ public sealed partial class MainWindow
                 Spacing = 7,
                 Children =
                 {
-                    new FontIcon { Glyph = (readyUpdate != null || backgroundDownloading) ? "\uE896" : "\uE895", FontSize = 13.5 },
+                    actionLeading,
                     new TextBlock { Text = actionLabel, FontSize = 13 }
                 }
             }

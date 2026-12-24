@@ -20,6 +20,9 @@ public sealed partial class MainWindow
     private bool pinVisible = true;
     private bool showingLocalSend;
     private bool pollingLocalSend;
+    private bool localSendScanning;
+    private long localSendScanStartedTick;
+    private IDisposable? localSendScanLoadingToken;
     private bool promptingPin;
     private bool suppressAccessWarning;
     private string lastRenderedPeersKey = "";
@@ -123,6 +126,7 @@ public sealed partial class MainWindow
         Networks.ItemsSource = null;
         SetHero([(heroTitle, null)], showBack: true, pinCompose: true);
         SetPage(Form, back: false);
+        _ = LoadComposePreviewAsync(first, AttachmentPreviewPolicy.Classify(first, directory, drive, bundle));
 
         var choices = await host.Send<Network[]>(new { op = "networks" });
         Networks.ItemsSource = choices;
@@ -266,6 +270,7 @@ public sealed partial class MainWindow
         ModeSwitcher.Visibility = When(hasLocalSend);
         if (hasLocalSend)
         {
+            localSendWifiResizePasses = 0;
             string alias = share.LocalSendAlias ?? sessionDeviceName ?? "Clutch";
             LocalSendStatusTitle.Text = Loc.Get("LocalSendVisibleAs", alias);
             LocalSendStatusHint.Text = canWrite
@@ -282,6 +287,7 @@ public sealed partial class MainWindow
         UpdateResultTabs(animate: false);
         SetHero([(Loc.Get("ActiveShare"), null)], showBack: true, pinResult: true);
         SetPage(Result, back: false);
+        _ = LoadResultHeaderPreviewAsync(share);
 
         if (autoCopy)
             Copy(share.Url, Loc.Get("LinkCopied"), CopyLinkIcon);
@@ -315,6 +321,7 @@ public sealed partial class MainWindow
         else
         {
             localSendTimer.Stop();
+            SetLocalSendScanningVisual(false);
         }
         if (animate)
             AnimateTabSlide(showLs ? LocalSendPanel : BrowserPanel, fromRight: showLs);
@@ -334,6 +341,47 @@ public sealed partial class MainWindow
         UpdateResultTabs(animate: true);
     }
 
+    private void SetLocalSendScanningVisual(bool scanning)
+    {
+        if (windowClosed)
+            scanning = false;
+
+        if (scanning)
+        {
+            if (!localSendScanning)
+            {
+                localSendScanning = true;
+                localSendScanStartedTick = Environment.TickCount64;
+                localSendScanLoadingToken ??= BeginGlobalLoading();
+                localSendTimer.Interval = TimeSpan.FromMilliseconds(350);
+            }
+            LocalSendRefreshBtn.IsEnabled = false;
+            LocalSendRefreshIcon.Visibility = Visibility.Collapsed;
+            LocalSendRefreshRing.Visibility = Visibility.Visible;
+            LocalSendRefreshRing.IsActive = true;
+            LocalSendEmptyIcon.Visibility = Visibility.Collapsed;
+            LocalSendEmptyRing.Visibility = Visibility.Visible;
+            LocalSendEmptyRing.IsActive = true;
+        }
+        else
+        {
+            localSendScanning = false;
+            localSendScanLoadingToken?.Dispose();
+            localSendScanLoadingToken = null;
+            localSendTimer.Interval = TimeSpan.FromMilliseconds(1500);
+            if (!windowClosed)
+            {
+                LocalSendRefreshRing.IsActive = false;
+                LocalSendRefreshRing.Visibility = Visibility.Collapsed;
+                LocalSendRefreshIcon.Visibility = Visibility.Visible;
+                LocalSendRefreshBtn.IsEnabled = true;
+                LocalSendEmptyRing.IsActive = false;
+                LocalSendEmptyRing.Visibility = Visibility.Collapsed;
+                LocalSendEmptyIcon.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
     private async Task PollLocalSendAsync(bool refresh)
     {
         if (pollingLocalSend || exiting || selected is not { LocalSend: true } current) return;
@@ -344,8 +392,17 @@ public sealed partial class MainWindow
             if (selected?.Id != current.Id) return;
             RenderLocalSendSnapshot(snap);
         }
-        catch { }
-        finally { pollingLocalSend = false; }
+        catch
+        {
+            if (localSendScanning)
+                SetLocalSendScanningVisual(false);
+        }
+        finally
+        {
+            pollingLocalSend = false;
+            if (localSendScanning && Environment.TickCount64 - localSendScanStartedTick > 10_000)
+                SetLocalSendScanningVisual(false);
+        }
     }
 
     private static string FormatTransferStatus(LocalSendTransfer transfer)
@@ -372,6 +429,8 @@ public sealed partial class MainWindow
             sessionDeviceName = snap.Alias;
             LocalSendStatusTitle.Text = Loc.Get("LocalSendVisibleAs", snap.Alias);
         }
+        if (showingLocalSend)
+            SetLocalSendScanningVisual(snap.Scanning);
         var transfer = snap.Transfer;
         bool activeTransfer = transfer.Status is "waiting" or "sending";
         LocalSendTransferCard.Visibility = When(activeTransfer);
@@ -499,24 +558,35 @@ public sealed partial class MainWindow
             var input = new TextBox
             {
                 Header = Loc.Get("ReceiverPinHeader"),
-                PlaceholderText = Loc.Get("ReceiverPinPlaceholder")
+                PlaceholderText = Loc.Get("ReceiverPinPlaceholder"),
+                MaxLength = InputSanitizer.MaxReceiverPinLength
             };
+            AttachInputFilter(input, InputSanitizer.SanitizeReceiverPinInput);
+
             var dialog = CreateDialog(
                 Loc.Get("PinRequiredBy", peerAlias),
                 input,
                 Loc.Get("Send"),
                 Loc.Get("Cancel"));
+            dialog.IsPrimaryButtonEnabled = false;
+            input.TextChanged += (_, _) =>
+                dialog.IsPrimaryButtonEnabled = InputSanitizer.NormalizeReceiverPin(input.Text) != null;
             dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(input.Text))
-                await SendToPeerAsync(fingerprint, input.Text.Trim());
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary
+                && InputSanitizer.NormalizeReceiverPin(input.Text) is { } pin)
+            {
+                await SendToPeerAsync(fingerprint, pin);
+            }
         }
         finally { promptingPin = false; }
     }
 
     private async void LocalSendRefresh_Click(object sender, RoutedEventArgs e)
     {
+        if (localSendScanning || exiting || selected is not { LocalSend: true })
+            return;
+        SetLocalSendScanningVisual(true);
         await PollLocalSendAsync(refresh: true);
-        Message(Loc.Get("ScanningDevices"), InfoBarSeverity.Informational);
     }
 
     private async void LocalSendCancel_Click(object sender, RoutedEventArgs e)
@@ -532,43 +602,75 @@ public sealed partial class MainWindow
 
     private async void LocalSendAddIp_Click(object sender, RoutedEventArgs e)
     {
-        if (selected is not { LocalSend: true } current || asking) return;
+        if (selected is not { LocalSend: true } current || asking || !LocalSendAddIpBtn.IsEnabled) return;
         asking = true;
+        IPAddress? targetIp = null;
+        int targetPort = InputSanitizer.DefaultLocalSendPort;
         try
         {
             var input = new TextBox
             {
                 Header = Loc.Get("AddIpHeader"),
-                PlaceholderText = "192.168.1.42"
+                PlaceholderText = "192.168.1.42",
+                MaxLength = InputSanitizer.MaxIpv4EndpointLength,
+                InputScope = new Microsoft.UI.Xaml.Input.InputScope
+                {
+                    Names = { new Microsoft.UI.Xaml.Input.InputScopeName(Microsoft.UI.Xaml.Input.InputScopeNameValue.Number) }
+                }
             };
+            AttachInputFilter(input, InputSanitizer.SanitizeIpv4EndpointInput);
+
+            var hint = new TextBlock
+            {
+                Text = Loc.Get("ErrValidIpv4"),
+                Style = (Style)Application.Current.Resources["Hint"],
+                Foreground = (Brush)Application.Current.Resources["DangerForegroundBrush"],
+                Visibility = Visibility.Collapsed
+            };
+            var body = new StackPanel { Spacing = 6, MinWidth = 280, Children = { input, hint } };
+
             var dialog = CreateDialog(
                 Loc.Get("AddIpTitle"),
-                input,
+                body,
                 Loc.Get("Connect"),
                 Loc.Get("Cancel"));
+            dialog.IsPrimaryButtonEnabled = false;
+            input.TextChanged += (_, _) =>
+            {
+                bool valid = InputSanitizer.TryParseIpv4Endpoint(input.Text, out _, out _);
+                dialog.IsPrimaryButtonEnabled = valid;
+                hint.Visibility = When(!string.IsNullOrWhiteSpace(input.Text) && !valid);
+            };
             dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-
-            string raw = input.Text.Trim();
-            int port = 53317;
-            string hostPart = raw;
-            int colon = raw.LastIndexOf(':');
-            if (colon > 0 && int.TryParse(raw[(colon + 1)..], out int parsedPort) && parsedPort is > 0 and <= 65535)
-            {
-                hostPart = raw[..colon];
-                port = parsedPort;
-            }
-            if (!IPAddress.TryParse(hostPart, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
-            {
-                Message(Loc.Get("ErrValidIpv4"), InfoBarSeverity.Warning);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
                 return;
-            }
-            var peer = await host.Send<LocalSendPeer>(new { op = "localSendProbe", id = current.Id, ip = ip.ToString(), port });
-            Message(Loc.Get("FoundDevice", peer.Alias));
-            await PollLocalSendAsync(refresh: false);
+
+            if (!InputSanitizer.TryParseIpv4Endpoint(input.Text, out var parsedIp, out int parsedPort))
+                return;
+            targetIp = parsedIp;
+            targetPort = parsedPort;
         }
-        catch (Exception ex) { ShowError(ex); }
         finally { asking = false; }
+
+        if (targetIp is null || selected?.Id != current.Id)
+            return;
+
+        await RunButtonLoadingAsync(LocalSendAddIpBtn, LocalSendAddIpIcon, LocalSendAddIpRing, async _ =>
+        {
+            try
+            {
+                var peer = await host.Send<LocalSendPeer>(new
+                {
+                    op = "localSendProbe",
+                    id = current.Id,
+                    ip = targetIp.ToString(),
+                    port = targetPort
+                });
+                Message(Loc.Get("FoundDevice", peer.Alias));
+                await PollLocalSendAsync(refresh: false);
+            }
+            catch (Exception ex) { ShowError(ex); }
+        });
     }
 
     private void ToggleReveal_Click(object sender, RoutedEventArgs e)

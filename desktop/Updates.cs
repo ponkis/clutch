@@ -228,8 +228,12 @@ public sealed partial class MainWindow
 
         try
         {
-            using var client = CreateUpdateHttpClient();
-            var update = await UpdateService.CheckAsync(client, CancellationToken.None);
+            UpdateRelease? update;
+            using (BeginGlobalLoading())
+            {
+                using var checkClient = CreateUpdateHttpClient();
+                update = await UpdateService.CheckAsync(checkClient, CancellationToken.None);
+            }
             if (windowClosed || exiting)
                 return;
 
@@ -252,6 +256,7 @@ public sealed partial class MainWindow
             if (!await ConfirmDownloadAndInstallAsync(update))
                 return;
 
+            using var client = CreateUpdateHttpClient();
             stage = UpdateStage.Download;
             if (!await DownloadInteractivelyAsync(client, update))
                 return;

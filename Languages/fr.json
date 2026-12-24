@@ -333,6 +333,15 @@
     "ErrServiceStopped": "Le service de transfert s'est arrêté. Tous les liens ont été fermés.",
     "ErrServiceDisconnected": "Le service de transfert s'est déconnecté.",
     "ErrServiceTimeout": "Le service de transfert ne répond plus. Tous les liens ont été fermés.",
+    "ErrOperationTimeout": "L'opération a expiré. Veuillez réessayer.",
+
+    "PreviewTitle": "Aperçu",
+    "PreviewPlay": "Lire",
+    "PreviewExpand": "Agrandir",
+    "PreviewPdfPages": "{0} pages",
+    "PreviewAudioHint": "Fichier audio — cliquez sur Lire pour écouter un aperçu",
+    "PreviewEmptyFile": "(Fichier vide)",
+    "PreviewOpenFullTextHint": "Cliquez sur Agrandir pour afficher l'aperçu complet.",
 
     "Web.DirectTransfer": "Transfert direct",
     "Web.ShareUnavailable": "Partage indisponible",

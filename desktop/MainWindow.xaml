@@ -56,8 +56,13 @@
                 <Border x:Name="HeroComposePin" Visibility="Collapsed" Style="{StaticResource SettingsCardBorder}" MinHeight="58" Padding="15,11">
                     <Grid ColumnSpacing="13">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <FontIcon x:Name="SourceIcon" FontSize="22" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <Border x:Name="SourceIconBadge" Width="38" Height="38" CornerRadius="8" VerticalAlignment="Center">
+                            <Grid>
+                                <FontIcon x:Name="SourceIcon" FontSize="19" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Image x:Name="SourceThumb" Stretch="UniformToFill" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+                        <StackPanel x:Name="SourceTextStack" Grid.Column="1" Spacing="2" VerticalAlignment="Center" SizeChanged="SourceTextStack_SizeChanged">
                             <local:MarqueeText x:Name="SourceName" FontWeight="SemiBold" FontSize="14"/>
                             <local:MarqueeText x:Name="SourcePath" TextStyle="{StaticResource Hint}"/>
                         </StackPanel>
@@ -70,11 +75,14 @@
                 <!-- Pinned Result share card (clings to hero while scrolling) -->
                 <Border x:Name="HeroResultPin" Visibility="Collapsed" Style="{StaticResource SettingsCardBorder}" MinHeight="60" Padding="15,11">
                     <Grid ColumnSpacing="13">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <Border x:Name="ResultIconBadge" Width="40" Height="40" CornerRadius="9" VerticalAlignment="Center">
-                            <FontIcon x:Name="ResultItemIcon" Glyph="&#xE8B7;" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Grid>
+                                <FontIcon x:Name="ResultItemIcon" Glyph="&#xE8B7;" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Image x:Name="ResultItemThumb" Stretch="UniformToFill" Visibility="Collapsed"/>
+                            </Grid>
                         </Border>
-                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                        <StackPanel x:Name="ResultTextStack" Grid.Column="1" Spacing="4" VerticalAlignment="Center" SizeChanged="ResultTextStack_SizeChanged">
                             <local:MarqueeText x:Name="ResultName" FontSize="15" FontWeight="SemiBold"/>
                             <Grid x:Name="ResultMetaGrid" ColumnSpacing="6" RowSpacing="4">
                                 <Grid.RowDefinitions>
@@ -102,10 +110,18 @@
                                 <local:MarqueeText x:Name="ResultExpiry" Grid.Row="0" Grid.Column="1" TextStyle="{StaticResource Hint}" VerticalAlignment="Center" Margin="2,0,0,0"/>
                             </Grid>
                         </StackPanel>
+                        <Button x:Name="ResultPreviewBtn" Grid.Column="2" Visibility="Collapsed" Click="ResultPreviewBtn_Click"
+                            Style="{StaticResource Choice}" Width="34" Height="34" Padding="0" CornerRadius="7" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE890;" FontSize="14"/>
+                        </Button>
                     </Grid>
                 </Border>
             </StackPanel>
-            <Rectangle x:Name="HeroScrollDivider" Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            <Grid Grid.Row="1">
+                <Rectangle x:Name="HeroScrollDivider" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                <ProgressBar x:Name="HeroProgress" IsIndeterminate="False" Visibility="Collapsed"
+                    MinHeight="2" Height="2" VerticalAlignment="Bottom"/>
+            </Grid>
         </Grid>
 
         <!-- Main scrolling viewport -->
@@ -295,6 +311,26 @@
 
                 <!-- SHARE COMPOSER PAGE (Hero + pin above; Cancel & Create link in FooterBar below) -->
                 <StackPanel x:Name="Form" Spacing="12" Visibility="Collapsed">
+                    <Border x:Name="ComposePreviewCard" Visibility="Collapsed" Style="{StaticResource SettingsCardBorder}" Padding="14,11">
+                        <StackPanel Spacing="9">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ComposePreviewHeaderText" Text="Preview" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
+                                <Button x:Name="ComposePreviewOpenBtn" Grid.Column="1" Click="ComposePreviewOpen_Click"
+                                    Style="{StaticResource Choice}" Padding="10,4" CornerRadius="6" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon x:Name="ComposePreviewActionIcon" Glyph="&#xE740;" FontSize="11.5"/>
+                                        <TextBlock x:Name="ComposePreviewActionText" Text="Expand" FontSize="12"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <Grid x:Name="ComposePreviewStage" Tapped="ComposePreviewStage_Tapped"/>
+                        </StackPanel>
+                    </Border>
+
                     <StackPanel Spacing="5">
                         <Border x:Name="ConnCard" Style="{StaticResource SettingsCardBorder}">
                             <Grid x:Name="ConnGrid" ColumnSpacing="14">
@@ -460,17 +496,26 @@
                     <!-- LOCALSEND TAB -->
                     <StackPanel x:Name="LocalSendPanel" Spacing="12" Visibility="Collapsed">
                         <Border x:Name="LocalSendStatusCard" Style="{StaticResource SettingsCardBorder}" Padding="16,13">
-                            <Grid x:Name="LocalSendStatusGrid" ColumnSpacing="12">
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <FontIcon Grid.Row="0" Grid.Column="0" Glyph="&#xE701;" FontSize="17" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="3">
-                                    <TextBlock x:Name="LocalSendStatusTitle" FontWeight="SemiBold" FontSize="13.5"/>
-                                    <TextBlock x:Name="LocalSendStatusHint" Style="{StaticResource Hint}"/>
-                                </StackPanel>
-                                <Border x:Name="LocalSendAddrBorder" Grid.Row="0" Grid.Column="2" Style="{StaticResource PillBadge}" VerticalAlignment="Top">
-                                    <TextBlock x:Name="LocalSendAddrBadge" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                </Border>
+                            <Grid x:Name="LocalSendStatusGrid" ColumnSpacing="14" SizeChanged="LocalSendStatusGrid_SizeChanged">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Viewbox x:Name="LocalSendWifiView" Grid.Column="0" Height="44" Stretch="Uniform"
+                                    VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <FontIcon x:Name="LocalSendWifiIcon" Glyph="&#xE701;" FontSize="22"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                </Viewbox>
+                                <Grid x:Name="LocalSendStatusContent" Grid.Column="1" ColumnSpacing="12"
+                                    VerticalAlignment="Center" SizeChanged="LocalSendStatusContent_SizeChanged">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel x:Name="LocalSendStatusTextStack" Grid.Row="0" Grid.Column="0" Spacing="3"
+                                        VerticalAlignment="Center">
+                                        <TextBlock x:Name="LocalSendStatusTitle" FontWeight="SemiBold" FontSize="13.5"/>
+                                        <TextBlock x:Name="LocalSendStatusHint" Style="{StaticResource Hint}"/>
+                                    </StackPanel>
+                                    <Border x:Name="LocalSendAddrBorder" Grid.Row="0" Grid.Column="1" Style="{StaticResource PillBadge}" VerticalAlignment="Top">
+                                        <TextBlock x:Name="LocalSendAddrBadge" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </Border>
+                                </Grid>
                             </Grid>
                         </Border>
 
@@ -490,16 +535,22 @@
                         <Grid>
                             <TextBlock x:Name="FieldNearbyDevicesText" Text="NEARBY DEVICES" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                <Button Click="LocalSendAddIp_Click" Style="{StaticResource Choice}" Padding="11,5">
+                                <Button x:Name="LocalSendAddIpBtn" Click="LocalSendAddIp_Click" Style="{StaticResource Choice}" Padding="11,5">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                                        <TextBlock x:Name="AddIpBtnText" Text="Add IP" FontSize="12.5"/>
+                                        <Grid Width="18" Height="18" VerticalAlignment="Center">
+                                            <FontIcon x:Name="LocalSendAddIpIcon" Glyph="&#xE710;" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <ProgressRing x:Name="LocalSendAddIpRing" Width="16" Height="16" MinWidth="16" MinHeight="16" HorizontalAlignment="Center" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed"/>
+                                        </Grid>
+                                        <TextBlock x:Name="AddIpBtnText" Text="Add IP" FontSize="12.5" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Click="LocalSendRefresh_Click" Style="{StaticResource Choice}" Padding="11,5">
+                                <Button x:Name="LocalSendRefreshBtn" Click="LocalSendRefresh_Click" Style="{StaticResource Choice}" Padding="11,5">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE72C;" FontSize="12"/>
-                                        <TextBlock x:Name="RefreshBtnText" Text="Refresh" FontSize="12.5"/>
+                                        <Grid Width="18" Height="18" VerticalAlignment="Center">
+                                            <FontIcon x:Name="LocalSendRefreshIcon" Glyph="&#xE72C;" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <ProgressRing x:Name="LocalSendRefreshRing" Width="16" Height="16" MinWidth="16" MinHeight="16" HorizontalAlignment="Center" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed"/>
+                                        </Grid>
+                                        <TextBlock x:Name="RefreshBtnText" Text="Refresh" FontSize="12.5" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -508,7 +559,10 @@
                         <Border x:Name="LocalSendEmpty" Style="{StaticResource SettingsCardBorder}" Padding="16,14">
                             <Grid ColumnSpacing="13">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE8EA;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                <Grid Width="24" Height="24" VerticalAlignment="Center">
+                                    <FontIcon x:Name="LocalSendEmptyIcon" Glyph="&#xE8EA;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <ProgressRing x:Name="LocalSendEmptyRing" Width="20" Height="20" MinWidth="16" MinHeight="16" HorizontalAlignment="Center" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed"/>
+                                </Grid>
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <TextBlock x:Name="SearchingDevicesTitle" Text="Searching for LocalSend devices…" FontWeight="SemiBold" FontSize="13.5"/>
                                     <TextBlock x:Name="SearchingDevicesSubtitle" Text="Open LocalSend on your iPhone, Android, Mac, or PC on the same Wi-Fi, or tap Add IP." Style="{StaticResource Hint}"/>

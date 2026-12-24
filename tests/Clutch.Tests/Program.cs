@@ -744,6 +744,99 @@ Test("MarqueeScrollPolicy plans loop motion, edge fades, normalized brush bounds
     AssertEqual(plan.CycleDistance, MarqueeScrollPolicy.EvaluateReturnOffset(forwardReturn, forwardReturn.DurationSeconds));
 });
 
+Test("InputSanitizer restricts IPv4/port, Receiver PIN, local path, and device name inputs", () =>
+{
+    // IPv4 + optional port live filtering
+    AssertEqual("192.168.1.42", InputSanitizer.SanitizeIpv4EndpointInput("abc192.168.1.42xyz"));
+    AssertEqual("192.168.1.42:53317", InputSanitizer.SanitizeIpv4EndpointInput("192.168.1.42:53317999"));
+    AssertEqual("192.168.1.42", InputSanitizer.SanitizeIpv4EndpointInput("...192..168.1.42.99"));
+    AssertEqual("192.168", InputSanitizer.SanitizeIpv4EndpointInput("192:80.168"));
+
+    Assert(InputSanitizer.TryParseIpv4Endpoint("192.168.1.42", out var ip1, out int port1));
+    AssertEqual("192.168.1.42", ip1.ToString());
+    AssertEqual(InputSanitizer.DefaultLocalSendPort, port1);
+
+    Assert(InputSanitizer.TryParseIpv4Endpoint("10.0.0.5:8443", out var ip2, out int port2));
+    AssertEqual("10.0.0.5", ip2.ToString());
+    AssertEqual(8443, port2);
+
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("127.1", out _, out _), "Shorthand IPv4 must be rejected");
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.01.2", out _, out _), "Leading-zero octet must be rejected");
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.256", out _, out _));
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.1:0", out _, out _));
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.1:70000", out _, out _));
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.1:", out _, out _));
+
+    // LocalSend Receiver PIN (supports numeric and alphanumeric, strips controls, caps at 32)
+    AssertEqual("12345678", InputSanitizer.NormalizeReceiverPin("  1234\r\n5678\t "));
+    AssertEqual("secret-pin", InputSanitizer.NormalizeReceiverPin("secret-pin"));
+    AssertEqual(new string('9', InputSanitizer.MaxReceiverPinLength),
+        InputSanitizer.SanitizeReceiverPinInput(new string('9', 60)));
+    AssertEqual(null, InputSanitizer.NormalizeReceiverPin("  \r\n\t "));
+
+    // Local path sanitization and validation
+    AssertEqual(@"C:\Photos\Trip 2026", InputSanitizer.NormalizeLocalPath("  \"C:\\Photos\\Trip 2026\" \r\n"));
+    AssertEqual(@"C:\Docs\report.pdf", InputSanitizer.SanitizeLocalPathInput("C:\\Docs\\<report>*.pdf?|\0"));
+    Assert(InputSanitizer.IsPlausibleLocalPath(@"C:\Photos"));
+    Assert(InputSanitizer.IsPlausibleLocalPath("\"D:\\Work\""));
+    Assert(!InputSanitizer.IsPlausibleLocalPath(@"\\server\share"));
+    Assert(!InputSanitizer.IsPlausibleLocalPath("relative\\path"));
+
+    // Device name live filter preserves internal spaces while stripping controls and capping runes
+    AssertEqual("Studio PC", InputSanitizer.SanitizeDeviceNameInput("Studio\r\n\0 PC"));
+    AssertEqual(new string('x', InputSanitizer.MaxDeviceNameLength),
+        InputSanitizer.SanitizeDeviceNameInput(new string('x', 100)));
+});
+
+Test("AttachmentPreviewPolicy classifies supported previews, safely reads text, and scales icon badges", () =>
+{
+    AssertEqual(AttachmentPreviewKind.Image, AttachmentPreviewPolicy.Classify(@"C:\a.webp", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Image, AttachmentPreviewPolicy.Classify(@"C:\a.heic", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Video, AttachmentPreviewPolicy.Classify(@"C:\a.mp4", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Audio, AttachmentPreviewPolicy.Classify(@"C:\a.flac", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Pdf, AttachmentPreviewPolicy.Classify(@"C:\a.pdf", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Text, AttachmentPreviewPolicy.Classify(@"C:\notes.md", false, false, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\archive.zip", false, false, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\Folder", true, false, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\", true, true, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\a.png", false, false, true));
+
+    AssertEqual(40.0, AttachmentPreviewPolicy.ComputeScaledIconSide(28, 40, 60));
+    AssertEqual(52.0, AttachmentPreviewPolicy.ComputeScaledIconSide(52.3, 40, 60));
+    AssertEqual(60.0, AttachmentPreviewPolicy.ComputeScaledIconSide(95, 40, 60));
+
+    string tempDir = Path.Combine(Path.GetTempPath(), $"clutch-preview-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        string textFile = Path.Combine(tempDir, "notes.txt");
+        File.WriteAllText(textFile, "\uFEFFLine 1\r\nLine 2\r\nLine 3\r\nLine 4\r\nLine 5\r\n");
+        var snippet = AttachmentPreviewPolicy.TryReadTextSnippet(textFile, maxBytes: 1024, compactMaxLines: 3);
+        Assert(snippet != null);
+        AssertEqual("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", snippet!.FullSnippet);
+        AssertEqual("Line 1\nLine 2\nLine 3", snippet.CompactSnippet);
+        Assert(!snippet.TruncatedByBytes);
+        Assert(snippet.TruncatedByLines);
+
+        // Byte truncation trims safely without corrupting UTF-8
+        string bigFile = Path.Combine(tempDir, "big.txt");
+        File.WriteAllText(bigFile, new string('é', 40)); // 80 UTF-8 bytes
+        var capped = AttachmentPreviewPolicy.TryReadTextSnippet(bigFile, maxBytes: 15, compactMaxLines: 10);
+        Assert(capped != null);
+        Assert(capped!.TruncatedByBytes);
+        AssertEqual(7, capped.FullSnippet.Length, "15 bytes fits 7 two-byte UTF-8 characters cleanly");
+
+        // Binary file with NUL bytes is rejected
+        string binFile = Path.Combine(tempDir, "fake.txt");
+        File.WriteAllBytes(binFile, [0x48, 0x69, 0x00, 0x21]);
+        AssertEqual(null, AttachmentPreviewPolicy.TryReadTextSnippet(binFile));
+    }
+    finally
+    {
+        if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+    }
+});
+
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

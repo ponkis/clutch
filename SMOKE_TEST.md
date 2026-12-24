@@ -83,6 +83,11 @@ Confirm all commands exit with code 0 and produce:
 ## Core sharing, drag-and-drop, Ctrl+V, and File Explorer
 
 - Drag and drop a single file, a multi-file selection, and a folder onto the DropZone.
+- Select supported attachments (image, video, audio, PDF, text/code) and confirm:
+  - Compose shows a compact inline preview card + header thumbnail, and clicking **Expand** / **Play** opens the full preview dialog (including playable video/audio via `MediaPlayerElement`, multi-page PDF navigation, and full text snippet) without locking the file on disk.
+  - Active Links on Home show full-height icon/thumbnail badges matching the text height, and Active Share shows a thumbnail + preview button in the header card.
+  - LocalSend tab shows the Wi-Fi icon filling the vertical height of the status text, and **Refresh** / **Add IP** / **Settings → Network** refresh & randomize use the global top `ProgressBar` and inline `ProgressRing`s (no scanning toast) tied to real host loading completion.
+  - Input fields enforce live sanitization and constraints: **Add IP** restricts strictly to IPv4[:port] (max 21 chars), **Receiver PIN** strips control chars (max 32 chars), **Share by path** strips invalid path chars/quotes and validates rooted local paths, **Device name** strips control chars (max 64 chars), and web **PIN** / **New folder** enforce numeric/valid filename rules.
 - Press **Ctrl+V** on Home with: copied files in Explorer, a screenshot on the clipboard, and plain text on the clipboard — confirm each opens the composer cleanly and temporary clipboard files are cleaned up when stopped or cancelled.
 - Verify **Read** vs **Read & write** in a browser: inline preview (image, PDF, text), single download, ZIP download, multipart upload, create folder, and delete item.
 - In **Settings → General**, enable **File Explorer menu**, right-click a file and a multi-file selection in Explorer, and verify **Share with Clutch** opens Clutch pre-filled. Test **Turbo mode** on a file (copies link automatically) and on a drive (still asks for confirmation).

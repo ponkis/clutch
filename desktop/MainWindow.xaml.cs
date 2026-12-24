@@ -209,6 +209,9 @@ public sealed partial class MainWindow : Window
     private Color accentColor, liveAccentColor, dropDashRestColor, dropDashHoverColor, dropDashActiveColor;
     private uint lastDpi;
     private int trayRetryAttempts;
+    private int globalLoadingCount;
+    private int localSendWifiResizePasses;
+    private double lastLocalSendGridWidth;
     private WindowSizeDip currentWindowDip;
     private WindowRestoreSnapshot? maximizeRestore;
     private ResponsiveLayoutTier layoutTier = new(WidthTier.Medium, HeightTier.Medium);
@@ -310,7 +313,14 @@ public sealed partial class MainWindow : Window
         Root.Loaded += (_, _) =>
         {
             UpdateResponsiveLayout(force: true);
-            ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+            if (settings.AccentMode == "custom")
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!windowClosed && !exiting)
+                        ApplyAppearance(refreshThemeResources: true);
+                });
+            else
+                ApplyAppearance(refreshThemeResources: false);
             StartUpdateServicesIfNeeded();
             _ = ShowUpdatedSuccessfullyIfNeededAsync();
         };
@@ -401,6 +411,9 @@ public sealed partial class MainWindow : Window
             hiddenInTray = false;
             StopUpdates();
             notifications.Dispose();
+            CancelComposePreview();
+            CancelResultPreview();
+            SetLocalSendScanningVisual(false);
             trayRetryTimer.Stop();
             trayMenu.Dispose();
             trayIcon.Dispose();
@@ -847,7 +860,7 @@ public sealed partial class MainWindow : Window
         if (compact)
         {
             Grid.SetRow(LocalSendAddrBorder, 1);
-            Grid.SetColumn(LocalSendAddrBorder, 1);
+            Grid.SetColumn(LocalSendAddrBorder, 0);
             Grid.SetColumnSpan(LocalSendAddrBorder, 2);
             LocalSendAddrBorder.HorizontalAlignment = HorizontalAlignment.Left;
             LocalSendAddrBorder.Margin = new Thickness(0, 6, 0, 0);
@@ -855,7 +868,7 @@ public sealed partial class MainWindow : Window
         else
         {
             Grid.SetRow(LocalSendAddrBorder, 0);
-            Grid.SetColumn(LocalSendAddrBorder, 2);
+            Grid.SetColumn(LocalSendAddrBorder, 1);
             Grid.SetColumnSpan(LocalSendAddrBorder, 1);
             LocalSendAddrBorder.HorizontalAlignment = HorizontalAlignment.Right;
             LocalSendAddrBorder.Margin = new Thickness(0);
@@ -1271,8 +1284,16 @@ public sealed partial class MainWindow : Window
         if (live.Length > 0 && Home.Visibility == Visibility.Visible)
             RenderActiveLinksList();
 
-        ResultIconBadge.Background = new SolidColorBrush(WithAlpha(accent, 0x26));
+        SourceIconBadge.Background = SourceThumb.Visibility == Visibility.Visible
+            ? new SolidColorBrush(Colors.Transparent)
+            : new SolidColorBrush(WithAlpha(accent, isLight ? (byte)0x16 : (byte)0x22));
+        SourceIcon.Foreground = liveAccentBrush;
+
+        ResultIconBadge.Background = ResultItemThumb.Visibility == Visibility.Visible
+            ? new SolidColorBrush(Colors.Transparent)
+            : new SolidColorBrush(WithAlpha(accent, 0x26));
         ResultItemIcon.Foreground = liveAccentBrush;
+        LocalSendWifiIcon.Foreground = liveAccentBrush;
     }
 
     private void ApplyDropBorderStrokes()
@@ -1762,6 +1783,142 @@ public sealed partial class MainWindow : Window
         return tcs.Task;
     }
 
+    private sealed class LoadingScope(MainWindow owner) : IDisposable
+    {
+        private MainWindow? target = owner;
+
+        public void Dispose()
+        {
+            var current = Interlocked.Exchange(ref target, null);
+            current?.EndGlobalLoading();
+        }
+    }
+
+    private IDisposable BeginGlobalLoading()
+    {
+        if (++globalLoadingCount == 1 && !windowClosed)
+        {
+            HeroProgress.IsIndeterminate = true;
+            HeroProgress.Visibility = Visibility.Visible;
+        }
+        return new LoadingScope(this);
+    }
+
+    private void EndGlobalLoading()
+    {
+        if (globalLoadingCount <= 0)
+            return;
+        if (--globalLoadingCount == 0 && !windowClosed)
+        {
+            HeroProgress.Visibility = Visibility.Collapsed;
+            HeroProgress.IsIndeterminate = false;
+        }
+    }
+
+    private async Task RunButtonLoadingAsync(
+        Button button,
+        UIElement icon,
+        ProgressRing ring,
+        Func<CancellationToken, Task> operation,
+        TimeSpan? timeout = null)
+    {
+        if (!button.IsEnabled || windowClosed || exiting)
+            return;
+
+        button.IsEnabled = false;
+        icon.Visibility = Visibility.Collapsed;
+        ring.Visibility = Visibility.Visible;
+        ring.IsActive = true;
+        using var loading = BeginGlobalLoading();
+        using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(15));
+        try
+        {
+            await operation(cts.Token).WaitAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested && !windowClosed && !exiting)
+        {
+            Message(Loc.Get("ErrOperationTimeout"), InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            ring.IsActive = false;
+            ring.Visibility = Visibility.Collapsed;
+            icon.Visibility = Visibility.Visible;
+            if (!windowClosed)
+                button.IsEnabled = true;
+        }
+    }
+
+    private static void AttachInputFilter(TextBox box, Func<string, string> sanitize)
+    {
+        bool rewriting = false;
+        box.BeforeTextChanging += (_, args) =>
+        {
+            if (rewriting) return;
+            string sanitized = sanitize(args.NewText);
+            if (string.Equals(sanitized, args.NewText, StringComparison.Ordinal))
+                return;
+
+            args.Cancel = true;
+            int caret = box.SelectionStart;
+            rewriting = true;
+            try
+            {
+                box.Text = sanitized;
+                box.SelectionStart = Math.Min(caret, sanitized.Length);
+            }
+            finally
+            {
+                rewriting = false;
+            }
+        };
+    }
+
+    private void LocalSendStatusGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (Math.Abs(e.NewSize.Width - lastLocalSendGridWidth) > 1.0)
+        {
+            lastLocalSendGridWidth = e.NewSize.Width;
+            localSendWifiResizePasses = 0;
+        }
+    }
+
+    private void LocalSendStatusContent_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Height <= 0 || localSendWifiResizePasses >= 4)
+            return;
+        double target = AttachmentPreviewPolicy.ComputeScaledIconSide(e.NewSize.Height, minSide: 36, maxSide: 128);
+        if (Math.Abs(LocalSendWifiView.Height - target) > 0.5)
+        {
+            localSendWifiResizePasses++;
+            LocalSendWifiView.Height = target;
+        }
+    }
+
+    private void SyncBadgeForThumbnail(Border badge, double referenceHeight, double minSide)
+    {
+        if (referenceHeight <= 0)
+            return;
+        double side = AttachmentPreviewPolicy.ComputeScaledIconSide(referenceHeight, minSide: minSide, maxSide: 96);
+        if (Math.Abs(badge.Width - side) > 0.5)
+        {
+            badge.Width = side;
+            badge.Height = side;
+        }
+    }
+
+    private void SourceTextStack_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (SourceThumb.Visibility == Visibility.Visible)
+            SyncBadgeForThumbnail(SourceIconBadge, e.NewSize.Height, minSide: 38);
+    }
+
+    private void ResultTextStack_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (ResultItemThumb.Visibility == Visibility.Visible)
+            SyncBadgeForThumbnail(ResultIconBadge, e.NewSize.Height, minSide: 40);
+    }
+
     private async Task Run(Func<Task> operation)
     {
         if (busy || exiting) return;
@@ -1769,6 +1926,7 @@ public sealed partial class MainWindow : Window
         Pages.IsHitTestVisible = false;
         Notice.IsOpen = false;
         NoticeHost.Visibility = Visibility.Collapsed;
+        using var loading = BeginGlobalLoading();
         try { await operation(); }
         catch (Exception ex)
         {
@@ -1871,11 +2029,17 @@ public sealed partial class MainWindow : Window
         if (page != Result)
         {
             localSendTimer.Stop();
+            SetLocalSendScanningVisual(false);
+            CancelResultPreview();
             selected = null;
             Link.Text = BrowserPin.Text = "";
             LocalSendDevicesList.Children.Clear();
             LocalSendTransferCard.Visibility = Visibility.Collapsed;
             Code.Source = null;
+        }
+        if (page != Form)
+        {
+            CancelComposePreview();
         }
         if (page != Form && page != Result)
         {
@@ -2277,40 +2441,54 @@ public sealed partial class MainWindow : Window
         string glyph = share.Bundle ? "\uE8F1" : ShareCategories.Glyph(category);
 
         bool compact = layoutTier.IsCompactWidth;
-        // Left vertical live indicator + category icon squircle
+        // Left vertical live indicator + full-height category icon/thumbnail squircle
         var liveBar = new Border
         {
             Width = 3,
-            Height = compact ? 24 : 28,
             CornerRadius = new CornerRadius(1.5),
             Background = liveBrush,
+            Margin = new Thickness(0, 3, 0, 3),
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        var badgeIcon = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = compact ? 15 : 16,
+            Foreground = liveBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
+        var badgeThumb = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            Visibility = Visibility.Collapsed
+        };
+        var badgeHost = new Grid();
+        badgeHost.Children.Add(badgeIcon);
+        badgeHost.Children.Add(badgeThumb);
+        double defaultBadgeSide = compact ? 34 : 38;
         var iconBadge = new Border
         {
-            Width = compact ? 34 : 38,
-            Height = compact ? 34 : 38,
+            Width = defaultBadgeSide,
+            Height = defaultBadgeSide,
             CornerRadius = new CornerRadius(9),
             BorderThickness = new Thickness(1),
             Background = new SolidColorBrush(WithAlpha(accentColor, isLightTheme ? (byte)0x16 : (byte)0x22)),
             BorderBrush = new SolidColorBrush(WithAlpha(liveAccentColor, isLightTheme ? (byte)0x38 : (byte)0x42)),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon
-            {
-                Glyph = glyph,
-                FontSize = compact ? 15 : 16,
-                Foreground = liveBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
+            Child = badgeHost
         };
-        var leading = new StackPanel
+
+        var leading = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = compact ? 8 : 10,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { liveBar, iconBadge }
+            ColumnSpacing = compact ? 8 : 10,
+            VerticalAlignment = VerticalAlignment.Stretch
         };
+        leading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        leading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(iconBadge, 1);
+        leading.Children.Add(liveBar);
+        leading.Children.Add(iconBadge);
 
         // Title + scannable micro-badges + compact expiry
         var name = new MarqueeText
@@ -2358,6 +2536,12 @@ public sealed partial class MainWindow : Window
         var textStack = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         textStack.Children.Add(name);
         textStack.Children.Add(metaGrid);
+        textStack.SizeChanged += (_, e) =>
+        {
+            if (badgeThumb.Visibility == Visibility.Visible)
+                SyncBadgeForThumbnail(iconBadge, e.NewSize.Height, minSide: 40);
+        };
+        AttachLinkRowThumbnailAsync(share, iconBadge, badgeThumb, badgeIcon, textStack);
 
         var chevron = new FontIcon
         {
@@ -2626,15 +2810,40 @@ public sealed partial class MainWindow : Window
 
     private async void Path_Click(object sender, RoutedEventArgs e) => await Run(async () =>
     {
-        var input = new TextBox { Header = Loc.Get("ShareByPathHeader"), PlaceholderText = @"C:\Photos" };
+        var input = new TextBox
+        {
+            Header = Loc.Get("ShareByPathHeader"),
+            PlaceholderText = @"C:\Photos",
+            MaxLength = InputSanitizer.MaxLocalPathLength
+        };
+        AttachInputFilter(input, InputSanitizer.SanitizeLocalPathInput);
+
+        var hint = new TextBlock
+        {
+            Text = Loc.Get("ErrSelectLocal"),
+            Style = (Style)Application.Current.Resources["Hint"],
+            Foreground = (Brush)Application.Current.Resources["DangerForegroundBrush"],
+            Visibility = Visibility.Collapsed
+        };
+        var body = new StackPanel { Spacing = 6, MinWidth = 300, Children = { input, hint } };
+
         var dialog = CreateDialog(
             Loc.Get("ShareByPathTitle"),
-            input,
+            body,
             Loc.Get("Continue"),
             Loc.Get("Cancel"));
+        dialog.IsPrimaryButtonEnabled = false;
+
+        void UpdatePathValidity()
+        {
+            bool valid = InputSanitizer.IsPlausibleLocalPath(input.Text);
+            dialog.IsPrimaryButtonEnabled = valid;
+            hint.Visibility = When(!string.IsNullOrWhiteSpace(input.Text) && !valid);
+        }
+        input.TextChanged += (_, _) => UpdatePathValidity();
         dialog.Opened += (_, _) => input.Focus(FocusState.Programmatic);
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            await Configure([input.Text.Trim().Trim('"')]);
+            await Configure([InputSanitizer.NormalizeLocalPath(input.Text)]);
     });
 
     private void Drive_Click(object sender, RoutedEventArgs e)

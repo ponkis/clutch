@@ -9,8 +9,10 @@
   <ItemGroup>
     <Compile Include="..\..\desktop\AccentPalette.cs" Link="Sources\AccentPalette.cs" />
     <Compile Include="..\..\desktop\AppMetadata.cs" Link="Sources\AppMetadata.cs" />
+    <Compile Include="..\..\desktop\AttachmentPreviewPolicy.cs" Link="Sources\AttachmentPreviewPolicy.cs" />
     <Compile Include="..\..\desktop\DpapiStore.cs" Link="Sources\DpapiStore.cs" />
     <Compile Include="..\..\desktop\GitHubReleaseLinks.cs" Link="Sources\GitHubReleaseLinks.cs" />
+    <Compile Include="..\..\desktop\InputSanitizer.cs" Link="Sources\InputSanitizer.cs" />
     <Compile Include="..\..\desktop\Localization.cs" Link="Sources\Localization.cs" />
     <Compile Include="..\..\desktop\MarqueeScrollPolicy.cs" Link="Sources\MarqueeScrollPolicy.cs" />
     <Compile Include="..\..\desktop\Preferences.cs" Link="Sources\Preferences.cs" />
