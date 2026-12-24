@@ -26,9 +26,10 @@ public sealed partial class MainWindow
     private bool updatesStarted;
     private bool checkedPostUpdateNotice;
 
-    // Live references when Settings -> Updates is currently rendered.
+    // Live references when Settings -> Updates or About is currently rendered.
     private ProgressBar? updatesCardProgressBar;
     private TextBlock? updatesCardProgressLabel;
+    private TextBlock? aboutVersionPillProgressLabel;
 
     private void InitializeUpdates(Exception? startupUpdateFailure)
     {
@@ -683,7 +684,16 @@ public sealed partial class MainWindow
     {
         UpdateStatusBarUpdateIndicator();
 
-        if (updatesCardProgressBar is null || updatesCardProgressLabel is null || !backgroundDownloading)
+        if (!backgroundDownloading)
+            return;
+
+        if (aboutVersionPillProgressLabel != null)
+        {
+            double pct = downloadTotal > 0 ? Math.Clamp(100.0 * downloadBytes / downloadTotal, 0, 100) : 0;
+            aboutVersionPillProgressLabel.Text = $"{Math.Round(pct):0}%";
+        }
+
+        if (updatesCardProgressBar is null || updatesCardProgressLabel is null)
             return;
 
         if (downloadTotal > 0)

@@ -104,7 +104,7 @@ Confirm all commands exit with code 0 and produce:
 ## Updates and auto-updates
 
 - Open **Settings → Updates** and verify the current version card and three cascading toggles (**Check for updates automatically**, **Download updates in the background**, **Install updates on next launch**) default to **On**, and disabling a parent toggle disables its dependent child toggles.
-- Click **Check for updates** (also verify the button in **Settings → About**):
+- Click **Check for updates** (also verify clicking the version pill in **Settings → About**):
   - When up to date, confirm the **No updates found** dialog reports the running version cleanly.
   - When a newer GitHub Release exists, confirm the prompt warns about closing Clutch (and mentions active links if any are live), shows live download progress with a working **Cancel** button, and offers **Retry** on interrupted downloads.
 - Verify background updates trigger native Windows desktop notifications (update available, live download progress, update ready with **Install update** action, and deduplicated offline/error alerts) and that the bottom status bar and tray context menu surface a staged update when ready.
