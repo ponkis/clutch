@@ -255,7 +255,7 @@ impl Share {
             "pin": self.pin,
             "localSend": self.localsend.is_some(),
             "localSendPort": self.localsend.as_ref().map(|ls| ls.addr.port()),
-            "localSendAlias": self.localsend.as_ref().map(|ls| ls.alias.as_str()),
+            "localSendAlias": self.localsend.as_ref().map(|ls| ls.alias()),
             "localSendAddr": self.localsend.as_ref().map(|ls| ls.addr.to_string()),
         })
     }

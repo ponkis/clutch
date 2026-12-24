@@ -23,6 +23,10 @@ use tokio::net::TcpListener;
 enum Command {
     Networks,
     SessionInfo,
+    SetDeviceName {
+        name: String,
+    },
+    RandomizeDeviceName,
     SetLocale {
         lang: String,
         #[serde(default)]
@@ -94,7 +98,7 @@ pub struct Host {
     // The listener owns its share. Expiration releases file handles even
     // if the desktop doesn't poll again.
     shares: Vec<Weak<Share>>,
-    device_name: String,
+    device_name: Arc<RwLock<String>>,
     locale: Arc<RwLock<WebLocale>>,
 }
 
@@ -108,8 +112,26 @@ impl Host {
     pub fn new() -> Self {
         Self {
             shares: Vec::new(),
-            device_name: names::generate_device_name(),
+            device_name: Arc::new(RwLock::new(names::generate_device_name())),
             locale: Arc::new(RwLock::new(WebLocale::default())),
+        }
+    }
+
+    fn current_device_name(&self) -> String {
+        self.device_name
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| "Clutch".to_owned())
+    }
+
+    fn update_device_name(&self, next: String) {
+        if let Ok(mut guard) = self.device_name.write() {
+            *guard = next;
+        }
+        for share in self.shares.iter().filter_map(Weak::upgrade) {
+            if let Some(ls) = share.localsend.as_ref() {
+                ls.reannounce();
+            }
         }
     }
 
@@ -136,8 +158,23 @@ impl Host {
         match command {
             Command::Networks => Ok(json!(networks())),
             Command::SessionInfo => Ok(json!({
-                "deviceName": self.device_name,
+                "deviceName": self.current_device_name(),
             })),
+            Command::SetDeviceName { name } => {
+                let normalized = names::normalize_device_name(&name)?;
+                self.update_device_name(normalized.clone());
+                Ok(json!({
+                    "deviceName": normalized,
+                }))
+            }
+            Command::RandomizeDeviceName => {
+                let current = self.current_device_name();
+                let next = names::generate_different_device_name(&current);
+                self.update_device_name(next.clone());
+                Ok(json!({
+                    "deviceName": next,
+                }))
+            }
             Command::SetLocale { lang, strings } => {
                 if let Ok(mut guard) = self.locale.write() {
                     *guard = WebLocale::new(lang, strings);

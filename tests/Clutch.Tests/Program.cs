@@ -1,3 +1,7 @@
+using System.ComponentModel;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Clutch;
 
@@ -134,8 +138,13 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual(true, fresh.ShowStatusBar);
     AssertEqual(null, fresh.WindowWidth);
     AssertEqual(null, fresh.WindowHeight);
+    AssertEqual(null, fresh.DeviceName);
+    AssertEqual(false, fresh.CloseToTray, "CloseToTray must default to false");
+    AssertEqual(true, fresh.CheckForUpdatesOnStartup, "CheckForUpdatesOnStartup must default to true");
+    AssertEqual(true, fresh.AutoDownloadUpdates, "AutoDownloadUpdates must default to true");
+    AssertEqual(true, fresh.InstallUpdatesOnLaunch, "InstallUpdatesOnLaunch must default to true");
 
-    // Older settings.json lacking Theme, AccentMode, Language, Animations
+    // Older settings.json lacking Theme, AccentMode, Language, Animations, update flags
     var migrated = Preferences.Parse("""
         {
           "Turbo": true,
@@ -149,22 +158,33 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
     AssertEqual("en", migrated.Language);
     AssertEqual(true, migrated.Animations, "Missing Animations field must default to true");
     AssertEqual(true, migrated.ShowStatusBar, "Missing ShowStatusBar field must default to true");
+    AssertEqual(null, migrated.DeviceName, "Missing DeviceName field must default to null");
+    AssertEqual(false, migrated.CloseToTray, "Missing CloseToTray field must default to false");
+    AssertEqual(true, migrated.CheckForUpdatesOnStartup, "Missing CheckForUpdatesOnStartup must default to true");
+    AssertEqual(true, migrated.AutoDownloadUpdates, "Missing AutoDownloadUpdates must default to true");
+    AssertEqual(true, migrated.InstallUpdatesOnLaunch, "Missing InstallUpdatesOnLaunch must default to true");
     AssertEqual(true, migrated.For(ShareCategory.Folder).LocalSend, "Legacy Smb flag should migrate to LocalSend");
 
-    // Invalid theme/color/window-size values normalize cleanly
+    // Invalid theme/color/window-size/device-name values normalize cleanly
     var sanitized = new Preferences(
         Theme: "neon",
         AccentMode: "custom",
         AccentColor: "not-a-hex",
         Animations: false,
         WindowWidth: 100,
-        WindowHeight: 4000).Normalized();
+        WindowHeight: 4000,
+        DeviceName: "   \t\r\n  ").Normalized();
     AssertEqual("system", sanitized.Theme);
     AssertEqual("system", sanitized.AccentMode, "Custom mode without valid hex must fall back to system");
     AssertEqual(null, sanitized.AccentColor);
     AssertEqual(false, sanitized.Animations);
     AssertEqual(WindowSizing.MinWidthDip, sanitized.WindowWidth, "Too-small width should clamp to MinWidthDip");
     AssertEqual(WindowSizing.MaxHeightDip, sanitized.WindowHeight, "Too-large height should clamp to MaxHeightDip");
+    AssertEqual(null, sanitized.DeviceName, "Blank device name should normalize to null");
+
+    AssertEqual("Studio PC", Preferences.NormalizeDeviceName("  Studio\tPC\r\n\0 "));
+    AssertEqual(new string('a', Preferences.MaxDeviceNameLength),
+        Preferences.NormalizeDeviceName(new string('a', Preferences.MaxDeviceNameLength + 12)));
 
     var partialWindowSize = new Preferences(WindowWidth: 700, WindowHeight: 0).Normalized();
     AssertEqual(null, partialWindowSize.WindowWidth, "Partial/invalid window size must clear both dimensions");
@@ -183,7 +203,12 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
             Animations: false,
             ShowStatusBar: false,
             WindowWidth: 740,
-            WindowHeight: 780);
+            WindowHeight: 780,
+            DeviceName: "  Studio PC  ",
+            CloseToTray: true,
+            CheckForUpdatesOnStartup: false,
+            AutoDownloadUpdates: false,
+            InstallUpdatesOnLaunch: false);
         saved.Save(tempFile);
         var loaded = Preferences.Read(tempFile);
         AssertEqual("dark", loaded.Theme);
@@ -194,6 +219,11 @@ Test("Preferences default values, legacy migration, sanitization, and roundtrip"
         AssertEqual(false, loaded.ShowStatusBar);
         AssertEqual(740, loaded.WindowWidth);
         AssertEqual(780, loaded.WindowHeight);
+        AssertEqual("Studio PC", loaded.DeviceName);
+        AssertEqual(true, loaded.CloseToTray);
+        AssertEqual(false, loaded.CheckForUpdatesOnStartup);
+        AssertEqual(false, loaded.AutoDownloadUpdates);
+        AssertEqual(false, loaded.InstallUpdatesOnLaunch);
     }
     finally
     {
@@ -295,7 +325,364 @@ Test("WindowSizing bounds, DPI scaling, work-area capping, and responsive breakp
     var expanded = WindowSizing.ClassifyTier(806, 853);
     AssertEqual(WidthTier.Expanded, expanded.Width);
     AssertEqual(HeightTier.Tall, expanded.Height);
+
+    // Bounded maximize resizes to current max bounds (preserving center, clamped to work area) and toggles back
+    var startRect = new WindowRectPx(650, 180, 620, 680);
+    var maximized = WindowSizing.ComputeMaximizeTransition(
+        startRect, WindowSizing.DefaultDip, savedRestore: null, dpi: 96, 0, 0, 1920, 1040);
+    Assert(!maximized.Restoring, "First maximize should expand");
+    AssertEqual(new WindowRectPx(550, 90, 820, 860), maximized.TargetRect);
+    AssertEqual(WindowSizing.MaxDip, maximized.TargetDip);
+    Assert(maximized.NextRestore.HasValue, "Expanding should record a restore snapshot");
+
+    // Clicking maximize again without moving restores exact previous position and size
+    var restored = WindowSizing.ComputeMaximizeTransition(
+        maximized.TargetRect, maximized.TargetDip, maximized.NextRestore, dpi: 96, 0, 0, 1920, 1040);
+    Assert(restored.Restoring, "Second maximize at max bounds should restore");
+    AssertEqual(startRect, restored.TargetRect);
+    AssertEqual(WindowSizing.DefaultDip, restored.TargetDip);
+    AssertEqual(null, restored.NextRestore);
+
+    // Corner-docked window expands clamped inside work area and restores back to its original corner if unmoved
+    var cornerStart = new WindowRectPx(0, 0, 620, 680);
+    var cornerMax = WindowSizing.ComputeMaximizeTransition(
+        cornerStart, WindowSizing.DefaultDip, savedRestore: null, dpi: 96, 0, 0, 1920, 1040);
+    AssertEqual(new WindowRectPx(0, 0, 820, 860), cornerMax.TargetRect);
+    var cornerRestore = WindowSizing.ComputeMaximizeTransition(
+        cornerMax.TargetRect, cornerMax.TargetDip, cornerMax.NextRestore, dpi: 96, 0, 0, 1920, 1040);
+    AssertEqual(cornerStart, cornerRestore.TargetRect);
+
+    // If user drags window while at max size, restoring keeps its new center instead of jumping back
+    var movedMaxRect = new WindowRectPx(1000, 120, 820, 860);
+    var movedRestore = WindowSizing.ComputeMaximizeTransition(
+        movedMaxRect, cornerMax.TargetDip, cornerMax.NextRestore, dpi: 96, 0, 0, 1920, 1040);
+    Assert(movedRestore.Restoring);
+    AssertEqual(new WindowRectPx(1100, 210, 620, 680), movedRestore.TargetRect);
+
+    // High-DPI work-area cap (150% on 1920x1040 -> max 1230x1040) is respected as max current size
+    var hiDpiStart = new WindowRectPx(495, 10, 930, 1020);
+    var hiDpiMax = WindowSizing.ComputeMaximizeTransition(
+        hiDpiStart, WindowSizing.DefaultDip, savedRestore: null, dpi: 144, 0, 0, 1920, 1040);
+    Assert(!hiDpiMax.Restoring);
+    AssertEqual(new WindowRectPx(345, 0, 1230, 1040), hiDpiMax.TargetRect);
+    Assert(WindowSizing.IsAtMaxBoundsPx(hiDpiMax.TargetRect.Width, hiDpiMax.TargetRect.Height, bounds144));
+    var hiDpiRestore = WindowSizing.ComputeMaximizeTransition(
+        hiDpiMax.TargetRect, hiDpiMax.TargetDip, hiDpiMax.NextRestore, dpi: 144, 0, 0, 1920, 1040);
+    Assert(hiDpiRestore.Restoring);
+    AssertEqual(hiDpiStart, hiDpiRestore.TargetRect);
+
+    // Already manually sized to max (no saved snapshot) stays at max bounds without shrinking
+    var manualMax = WindowSizing.ComputeMaximizeTransition(
+        new WindowRectPx(550, 90, 820, 860), WindowSizing.MaxDip, savedRestore: null, dpi: 96, 0, 0, 1920, 1040);
+    Assert(!manualMax.Restoring);
+    AssertEqual(new WindowRectPx(550, 90, 820, 860), manualMax.TargetRect);
+    AssertEqual(null, manualMax.NextRestore);
+});
+
+Test("StartupPolicy command formatting, executable matching, and StartupApproved decoding", () =>
+{
+    string exe = @"C:\Program Files\Clutch\Clutch.exe";
+    string cmd = StartupPolicy.FormatRunCommand(exe);
+    AssertEqual($"\"{exe}\" --startup", cmd);
+    AssertEqual(exe, StartupPolicy.ExtractExecutablePath(cmd));
+    AssertEqual(@"C:\Clutch\Clutch.exe", StartupPolicy.ExtractExecutablePath(@"C:\Clutch\Clutch.exe --startup"));
+    AssertEqual(null, StartupPolicy.ExtractExecutablePath("   "));
+    AssertEqual(null, StartupPolicy.ExtractExecutablePath("\"unterminated"));
+
+    Assert(StartupPolicy.MatchesExecutable(cmd, @"c:\program files\clutch\clutch.exe"), "Matching should be case-insensitive");
+    Assert(!StartupPolicy.MatchesExecutable(cmd, @"D:\Portable\Clutch\Clutch.exe"), "Moved executable should not match");
+    Assert(!StartupPolicy.MatchesExecutable(null, exe));
+
+    Assert(StartupPolicy.IsApproved(null), "Missing StartupApproved entry means approved");
+    Assert(StartupPolicy.IsApproved([]), "Empty StartupApproved entry means approved");
+    Assert(StartupPolicy.IsApproved([0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x02 means enabled");
+    Assert(StartupPolicy.IsApproved([0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x06 means enabled");
+    Assert(!StartupPolicy.IsApproved([0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x03 means disabled in Task Manager");
+    Assert(!StartupPolicy.IsApproved([0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "0x07 means disabled");
+
+    Assert(StartupPolicy.IsStartupLaunch(["--startup"]));
+    Assert(StartupPolicy.IsStartupLaunch(["--STARTUP"]));
+    Assert(!StartupPolicy.IsStartupLaunch(["--share", @"C:\Photos"]));
+    Assert(!StartupPolicy.IsStartupLaunch([]));
+});
+
+Test("TrayPolicy close actions and tooltip formatting", () =>
+{
+    // Close behavior truth table
+    AssertEqual(WindowCloseAction.ExitImmediately, TrayPolicy.ResolveCloseAction(closeToTray: false, hasActiveWork: false, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.PromptKeepSharing, TrayPolicy.ResolveCloseAction(closeToTray: false, hasActiveWork: true, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.HideToTray, TrayPolicy.ResolveCloseAction(closeToTray: true, hasActiveWork: false, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.HideToTray, TrayPolicy.ResolveCloseAction(closeToTray: true, hasActiveWork: true, isExplicitExit: false));
+    AssertEqual(WindowCloseAction.ExitImmediately, TrayPolicy.ResolveCloseAction(closeToTray: true, hasActiveWork: true, isExplicitExit: true));
+
+    // Tooltip formatting and 127-char Win32 szTip limit
+    Loc.Initialize("en", languagesDir);
+    AssertEqual("Clutch", TrayPolicy.FormatTooltip(0));
+    AssertEqual("Clutch — 1 active link", TrayPolicy.FormatTooltip(1));
+    AssertEqual("Clutch — 3 active links", TrayPolicy.FormatTooltip(3));
+    string longTip = TrayPolicy.TruncateTooltip(new string('A', 200));
+    AssertEqual(TrayPolicy.MaxTooltipLength, longTip.Length);
+    Assert(longTip.EndsWith('…'), "Truncated tooltip must end with ellipsis");
+    AssertEqual("Clutch", TrayPolicy.TruncateTooltip("   "));
+
+    // Exit confirmation prompt resolution (always confirms, warns when links are active)
+    var idlePrompt = TrayPolicy.ResolveExitPrompt(0);
+    AssertEqual(TrayExitPromptKind.Idle, idlePrompt.Kind);
+    AssertEqual(0, idlePrompt.ActiveLinkCount);
+    Assert(!idlePrompt.HasActiveLinks);
+    AssertEqual(TrayExitPromptKind.Idle, TrayPolicy.ResolveExitPrompt(-3).Kind);
+
+    var onePrompt = TrayPolicy.ResolveExitPrompt(1);
+    AssertEqual(TrayExitPromptKind.ActiveOne, onePrompt.Kind);
+    AssertEqual(1, onePrompt.ActiveLinkCount);
+    Assert(onePrompt.HasActiveLinks);
+
+    var manyPrompt = TrayPolicy.ResolveExitPrompt(4);
+    AssertEqual(TrayExitPromptKind.ActiveMany, manyPrompt.Kind);
+    AssertEqual(4, manyPrompt.ActiveLinkCount);
+    Assert(manyPrompt.HasActiveLinks);
+
+    // Signed multi-monitor coordinate decoding from NOTIFYICON_VERSION_4 wParam
+    static nuint PackPoint(short x, short y) => (nuint)(((uint)(ushort)y << 16) | (ushort)x);
+    AssertEqual((1820, 1060), TrayPolicy.UnpackSignedPoint(PackPoint(1820, 1060)));
+    AssertEqual((-320, -48), TrayPolicy.UnpackSignedPoint(PackPoint(-320, -48)));
+
+    // Native Win32 menu theme mode resolution
+    AssertEqual(NativeMenuThemeMode.AllowDark, TrayPolicy.ResolveMenuThemeMode("system"));
+    AssertEqual(NativeMenuThemeMode.AllowDark, TrayPolicy.ResolveMenuThemeMode(null));
+    AssertEqual(NativeMenuThemeMode.ForceDark, TrayPolicy.ResolveMenuThemeMode("dark"));
+    AssertEqual(NativeMenuThemeMode.ForceLight, TrayPolicy.ResolveMenuThemeMode("light"));
+
+    // 32-bit BGRA straight -> premultiplied alpha conversion for MENUITEMINFOW.hbmpItem
+    byte[] bgra =
+    [
+        200, 100, 50, 0,     // fully transparent -> RGB zeroed
+        200, 100, 50, 128,   // 50% alpha -> premultiplied
+        200, 100, 50, 255    // opaque -> unchanged
+    ];
+    Assert(TrayPolicy.PremultiplyBgra(bgra), "Non-zero alpha pixels should return true");
+    AssertEqual((byte)0, bgra[0]);
+    AssertEqual((byte)0, bgra[1]);
+    AssertEqual((byte)0, bgra[2]);
+    AssertEqual((byte)100, bgra[4]);
+    AssertEqual((byte)50, bgra[5]);
+    AssertEqual((byte)25, bgra[6]);
+    AssertEqual((byte)128, bgra[7]);
+    AssertEqual((byte)200, bgra[8]);
+    AssertEqual((byte)100, bgra[9]);
+    AssertEqual((byte)50, bgra[10]);
+    AssertEqual((byte)255, bgra[11]);
+
+    byte[] allZeroAlpha = [10, 20, 30, 0, 40, 50, 60, 0];
+    Assert(!TrayPolicy.PremultiplyBgra(allZeroAlpha), "All-zero alpha buffer should signal fallback");
+});
+
+Test("GitHubReleaseLinks builds safe compare URIs and rejects invalid or dev versions", () =>
+{
+    var stableCompare = GitHubReleaseLinks.CreateCompareUri(" v0.1.2 ", "0.1.3");
+    Assert(stableCompare != null);
+    AssertEqual("https://github.com/ponkis/clutch/compare/v0.1.2...v0.1.3", stableCompare!.AbsoluteUri);
+
+    var prereleaseCompare = GitHubReleaseLinks.CreateCompareUri("0.2.0-beta.2", "v0.2.0-beta.10");
+    Assert(prereleaseCompare != null);
+    AssertEqual("https://github.com/ponkis/clutch/compare/v0.2.0-beta.2...v0.2.0-beta.10", prereleaseCompare!.AbsoluteUri);
+
+    var promotionCompare = GitHubReleaseLinks.CreateCompareUri("0.2.0-rc.1", "0.2.0");
+    Assert(promotionCompare != null);
+    AssertEqual("https://github.com/ponkis/clutch/compare/v0.2.0-rc.1...v0.2.0", promotionCompare!.AbsoluteUri);
+
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3-dev", "0.1.4"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3", "0.1.4-dev"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3", "not a version"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.3", "0.1.3/../../main"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("v0.1.3", "0.1.3"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.1.4", "0.1.3"));
+    AssertEqual(null, GitHubReleaseLinks.CreateCompareUri("0.2.0", "0.2.0-rc.1"));
+});
+
+Test("UpdateFailure classifies update stages and keeps valid localization keys", () =>
+{
+    void VerifyKeys(UpdateFailure failure)
+    {
+        Assert(Loc.EnglishStrings.ContainsKey(failure.TitleKey), $"Missing TitleKey: {failure.TitleKey}");
+        Assert(Loc.EnglishStrings.ContainsKey(failure.DetailKey), $"Missing DetailKey: {failure.DetailKey}");
+    }
+
+    var offline = UpdateFailure.Describe(UpdateStage.Check, new HttpRequestException("private URL"));
+    AssertEqual("UpdateCheckFailed", offline.TitleKey);
+    AssertEqual("UpdateCheckConnection", offline.DetailKey);
+    Assert(offline.Warning);
+    VerifyKeys(offline);
+
+    var httpErr = UpdateFailure.Describe(UpdateStage.Check, new HttpRequestException("503", null, HttpStatusCode.ServiceUnavailable));
+    AssertEqual("UpdateTryLater", httpErr.DetailKey);
+    Assert(httpErr.Warning);
+    VerifyKeys(httpErr);
+
+    var timeout = UpdateFailure.Describe(UpdateStage.Download, new TaskCanceledException());
+    AssertEqual("UpdateDownloadFailed", timeout.TitleKey);
+    AssertEqual("UpdateTimeout", timeout.DetailKey);
+    Assert(timeout.Warning);
+    VerifyKeys(timeout);
+
+    var diskFull = UpdateFailure.Describe(UpdateStage.Download, new IOException("no space", unchecked((int)0x80070070)));
+    AssertEqual("UpdateDiskFull", diskFull.DetailKey);
+    VerifyKeys(diskFull);
+
+    var accessDenied = UpdateFailure.Describe(UpdateStage.Download, new UnauthorizedAccessException());
+    AssertEqual("UpdateAccessDenied", accessDenied.DetailKey);
+    VerifyKeys(accessDenied);
+
+    var badRelease = UpdateFailure.Describe(UpdateStage.Check, new JsonException());
+    AssertEqual("UpdateInvalidRelease", badRelease.DetailKey);
+    VerifyKeys(badRelease);
+
+    var tampered = UpdateFailure.Describe(UpdateStage.Install, new InvalidDataException());
+    AssertEqual("UpdateRejected", tampered.TitleKey);
+    Assert(!tampered.Warning);
+    VerifyKeys(tampered);
+
+    var uacCanceled = UpdateFailure.Describe(UpdateStage.Install, new Win32Exception(1223));
+    AssertEqual("UpdatePostponed", uacCanceled.TitleKey);
+    AssertEqual("InstallFromUpdates", uacCanceled.DetailKey);
+    Assert(uacCanceled.Warning);
+    VerifyKeys(uacCanceled);
+
+    var genericInstall = UpdateFailure.Describe(UpdateStage.Install, new IOException());
+    AssertEqual("UpdateInstallFailed", genericInstall.TitleKey);
+    VerifyKeys(genericInstall);
+});
+
+Test("UpdateService validates releases, DPAPI staging, SHA-256 verification, and auto-install rules", () =>
+{
+    static void AssertThrows<TException>(Action action) where TException : Exception
+    {
+        try { action(); }
+        catch (TException) { return; }
+        throw new InvalidOperationException($"Expected {typeof(TException).Name} to be thrown.");
+    }
+
+    var defaultPrefs = new Preferences().Normalized();
+    Assert(UpdateService.AutoInstall(defaultPrefs));
+    Assert(!UpdateService.AutoInstall(defaultPrefs with { CheckForUpdatesOnStartup = false }));
+    Assert(!UpdateService.AutoInstall(defaultPrefs with { AutoDownloadUpdates = false }));
+    Assert(!UpdateService.AutoInstall(defaultPrefs with { InstallUpdatesOnLaunch = false }));
+
+    AssertEqual("/VERYSILENT /NORESTART /CLUTCHRESTART=tray", UpdateService.InstallerArguments(installed: true, tray: true));
+    AssertEqual("/VERYSILENT /NORESTART /CLUTCHRESTART=app", UpdateService.InstallerArguments(installed: true, tray: false));
+    AssertEqual("", UpdateService.InstallerArguments(installed: false, tray: true));
+
+    Assert(!UpdateService.IsNewerRelease("v0.1.3", "0.1.3"));
+    Assert(UpdateService.IsNewerRelease("v0.1.3", "0.1.3-dev"));
+    Assert(UpdateService.IsNewerRelease("v0.2.0", "0.1.3"));
+    Assert(!UpdateService.IsNewerRelease("v0.1.2", "0.1.3"));
+
+    string tempDir = Path.Combine(Path.GetTempPath(), $"clutch-update-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        // Installed detection requires non-dev build + both Inno uninstaller files
+        string fakeAppDir = Path.Combine(tempDir, "app");
+        Directory.CreateDirectory(fakeAppDir);
+        Assert(!UpdateService.IsInstalled(isDevelopment: false, fakeAppDir));
+        File.WriteAllBytes(Path.Combine(fakeAppDir, "unins000.dat"), [1]);
+        File.WriteAllBytes(Path.Combine(fakeAppDir, "unins000.exe"), [1]);
+        Assert(UpdateService.IsInstalled(isDevelopment: false, fakeAppDir));
+        Assert(!UpdateService.IsInstalled(isDevelopment: true, fakeAppDir));
+
+        // Version transition tracking
+        string verPath = Path.Combine(tempDir, "last-version");
+        AssertEqual(null, UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.3"));
+        AssertEqual(null, UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.3"));
+        AssertEqual("0.1.3", UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.4"));
+        AssertEqual(null, UpdateService.ConsumeUpdatedFromVersion(verPath, "0.1.4"));
+
+        // Release parsing, URL pinning, digest validation, staging, and tamper detection
+        string stageDir = Path.Combine(tempDir, "updates");
+        var service = new UpdateService(stageDir);
+        byte[] payload = [1, 2, 3, 4, 5];
+        string hash = Convert.ToHexString(SHA256.HashData(payload));
+        const string assetName = "Clutch-99.0.0-win-x64-setup.exe";
+        const string assetUrl = "https://github.com/ponkis/clutch/releases/download/v99.0.0/" + assetName;
+
+        UpdateRelease Parse(string link, string digest) => UpdateService.ParseRelease(
+            JsonSerializer.SerializeToElement(new
+            {
+                tag_name = "v99.0.0",
+                assets = new[] { new { name = assetName, browser_download_url = link, size = payload.Length, digest } }
+            }),
+            currentVersion: "0.1.3")!;
+
+        AssertThrows<InvalidDataException>(() => Parse("https://example.test/" + assetName, "sha256:" + hash));
+        AssertThrows<InvalidDataException>(() => Parse(assetUrl, ""));
+        AssertThrows<InvalidDataException>(() => Parse(assetUrl, "sha256:nothex"));
+
+        var update = Parse(assetUrl, "sha256:" + hash);
+        AssertEqual("99.0.0", update.Version);
+
+        using var okClient = new HttpClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(payload)
+        }));
+
+        // Cancellation cleans up partial file
+        using var cancel = new CancellationTokenSource();
+        AssertThrows<OperationCanceledException>(() => service.StageAsync(
+            okClient, update, (_, _) => cancel.Cancel(), cancel.Token).GetAwaiter().GetResult());
+        Assert(!Directory.Exists(stageDir) || !Directory.EnumerateFiles(stageDir).Any());
+
+        // Digest mismatch rejects download and cleans up
+        AssertThrows<InvalidDataException>(() => service.StageAsync(
+            okClient, update with { Sha256 = new string('0', 64) }, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult());
+        Assert(!Directory.EnumerateFiles(stageDir).Any());
+
+        // Interrupted download throws IOException and cleans up .partial
+        using var shortClient = new HttpClient(new StubHttpHandler(_ =>
+        {
+            var msg = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2]) };
+            msg.Content.Headers.ContentLength = payload.Length;
+            return msg;
+        }));
+        AssertThrows<IOException>(() => service.StageAsync(
+            shortClient, update, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult());
+        Assert(!File.Exists(Path.Combine(stageDir, "ClutchSetup.partial")));
+
+        // Successful stage persists across restart via DPAPI manifest
+        service.StageAsync(okClient, update, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
+        var restarted = new UpdateService(stageDir);
+        AssertEqual(update, restarted.Pending(currentVersion: "0.1.3"));
+
+        // Truncated staged installer fails Pending() and discards artifacts
+        File.WriteAllBytes(Path.Combine(stageDir, "ClutchSetup.exe"), [1]);
+        AssertEqual(null, restarted.Pending(out var pendingFailure, currentVersion: "0.1.3"));
+        Assert(pendingFailure is InvalidDataException);
+        AssertEqual(null, restarted.Pending(out pendingFailure, currentVersion: "0.1.3"));
+        AssertEqual(null, pendingFailure);
+
+        // Same-size tampered installer fails Launch() hash check and discards artifacts
+        service.StageAsync(okClient, update, (_, _) => { }, CancellationToken.None).GetAwaiter().GetResult();
+        File.WriteAllBytes(Path.Combine(stageDir, "ClutchSetup.exe"), [9, 8, 7, 6, 5]);
+        AssertThrows<InvalidDataException>(() => restarted.Launch(update, tray: true, installedOverride: true));
+        AssertEqual(null, restarted.Pending(currentVersion: "0.1.3"));
+
+        // Failure message helpers
+        AssertEqual(Loc.Get("TheDownloadTimedOut"), UpdateService.DescribeUpdateDownloadFailure(new TaskCanceledException()));
+        AssertEqual(
+            "connection reset by peer",
+            UpdateService.DescribeUpdateDownloadFailure(
+                new HttpRequestException("Request failed.", new IOException("connection reset by peer"))));
+    }
+    finally
+    {
+        if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+    }
 });
 
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(respond(request));
+}

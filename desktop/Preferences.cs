@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace Clutch;
@@ -41,8 +42,14 @@ internal sealed record Preferences(
     bool Animations = true,
     bool ShowStatusBar = true,
     int? WindowWidth = null,
-    int? WindowHeight = null)
+    int? WindowHeight = null,
+    string? DeviceName = null,
+    bool CloseToTray = false,
+    bool CheckForUpdatesOnStartup = true,
+    bool AutoDownloadUpdates = true,
+    bool InstallUpdatesOnLaunch = true)
 {
+    public const int MaxDeviceNameLength = 64;
     public static string SettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Clutch");
 
@@ -93,6 +100,32 @@ internal sealed record Preferences(
     public static string NormalizeLanguage(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "en" : value.Trim();
 
+    public static string? NormalizeDeviceName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var sb = new StringBuilder(Math.Min(value.Length, MaxDeviceNameLength));
+        int runes = 0;
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (rune.Value is '\r' or '\n' or '\t')
+            {
+                if (sb.Length == 0) continue;
+                if (runes >= MaxDeviceNameLength) break;
+                sb.Append(' ');
+                runes++;
+            }
+            else if (!Rune.IsControl(rune))
+            {
+                if (sb.Length == 0 && Rune.IsWhiteSpace(rune)) continue;
+                if (runes >= MaxDeviceNameLength) break;
+                sb.Append(rune.ToString());
+                runes++;
+            }
+        }
+        string result = sb.ToString().Trim();
+        return result.Length == 0 ? null : result;
+    }
+
     public Preferences Normalized()
     {
         string? hex = AccentPalette.NormalizeHex(AccentColor);
@@ -112,7 +145,12 @@ internal sealed record Preferences(
             Animations,
             ShowStatusBar,
             winW,
-            winH);
+            winH,
+            NormalizeDeviceName(DeviceName),
+            CloseToTray,
+            CheckForUpdatesOnStartup,
+            AutoDownloadUpdates,
+            InstallUpdatesOnLaunch);
     }
 
     public static Preferences Read(string? path = null)
@@ -149,16 +187,33 @@ internal sealed record Preferences(
         var value = JsonSerializer.Deserialize<Preferences>(raw);
         if (value != null)
         {
-            // Older settings.json files omit Animations / ShowStatusBar; default both to true when absent.
+            // Older settings.json files omit Animations / ShowStatusBar / update flags; default them to true when absent.
             bool animations = root.TryGetProperty("Animations", out var animProp)
                 ? animProp.ValueKind != JsonValueKind.False
                 : true;
             bool showStatusBar = root.TryGetProperty("ShowStatusBar", out var statusBarProp)
                 ? statusBarProp.ValueKind != JsonValueKind.False
                 : true;
+            bool checkForUpdates = root.TryGetProperty("CheckForUpdatesOnStartup", out var checkUpdatesProp)
+                ? checkUpdatesProp.ValueKind != JsonValueKind.False
+                : true;
+            bool autoDownloadUpdates = root.TryGetProperty("AutoDownloadUpdates", out var autoDownloadProp)
+                ? autoDownloadProp.ValueKind != JsonValueKind.False
+                : true;
+            bool installUpdatesOnLaunch = root.TryGetProperty("InstallUpdatesOnLaunch", out var installOnLaunchProp)
+                ? installOnLaunchProp.ValueKind != JsonValueKind.False
+                : true;
             // Migrate legacy "Smb"/"Dav" fields on category objects into "LocalSend" when absent.
             var folders = MigrateLegacyProtocol(root, "Folders", value.Folders ?? DefaultFolders);
-            return (value with { Folders = folders, Animations = animations, ShowStatusBar = showStatusBar }).Normalized();
+            return (value with
+            {
+                Folders = folders,
+                Animations = animations,
+                ShowStatusBar = showStatusBar,
+                CheckForUpdatesOnStartup = checkForUpdates,
+                AutoDownloadUpdates = autoDownloadUpdates,
+                InstallUpdatesOnLaunch = installUpdatesOnLaunch
+            }).Normalized();
         }
         return new Preferences().Normalized();
     }

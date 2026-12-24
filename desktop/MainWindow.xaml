@@ -581,6 +581,12 @@
                     </Button>
                 </StackPanel>
                 <StackPanel x:Name="StatusBarRight" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="StatusUpdateBtn" Visibility="Collapsed" Click="StatusUpdate_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon x:Name="StatusUpdateIcon" Glyph="&#xE895;" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StatusUpdateText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="StatusLinksBtn" Click="StatusLinks_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <FontIcon x:Name="StatusLinksIcon" Glyph="&#xE71B;" FontSize="12" VerticalAlignment="Center"/>

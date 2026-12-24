@@ -38,6 +38,10 @@ internal sealed class HostClient : IDisposable
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
     private Process? process;
+    private string? configuredDeviceName;
+
+    public void ConfigureDeviceName(string? deviceName) =>
+        Volatile.Write(ref configuredDeviceName, Preferences.NormalizeDeviceName(deviceName));
 
     private Process Launch()
     {
@@ -86,6 +90,15 @@ internal sealed class HostClient : IDisposable
                     lang = Loc.CurrentCode,
                     strings = Loc.GetWebStrings()
                 });
+                string? savedDeviceName = Volatile.Read(ref configuredDeviceName);
+                if (!string.IsNullOrEmpty(savedDeviceName))
+                {
+                    await SendCoreAsync<object?>(process, new
+                    {
+                        op = "setDeviceName",
+                        name = savedDeviceName
+                    });
+                }
             }
             return await SendCoreAsync<T>(process, command);
         }

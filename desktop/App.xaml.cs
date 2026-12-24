@@ -10,9 +10,11 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
-    private static string[]? ParseLaunchArgs()
+    private static string[]? ParseLaunchArgs(string[] rawArgs)
     {
-        var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        var args = rawArgs
+            .Where(a => !string.Equals(a, StartupPolicy.StartupArg, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
         return args switch
         {
             ["--explorer", .. var values] when values.Length > 0 => values
@@ -50,16 +52,40 @@ public partial class App : Application
             var prefs = Preferences.Read();
             Loc.Initialize(prefs.Language, overrides: Loc.UserDirectory);
 
-            string[]? paths = ParseLaunchArgs();
+            var rawArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            bool startInTray = StartupPolicy.IsStartupLaunch(rawArgs);
+            string[]? paths = ParseLaunchArgs(rawArgs);
             var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             if (!activation.Start(paths, next => queue.TryEnqueue(() => window?.Present(next))))
             {
                 Exit();
                 return;
             }
-            window = new MainWindow(prefs);
+
+            // Leave Explorer share activations intact and never run setup from a second instance.
+            Exception? startupUpdateFailure = null;
+            if ((rawArgs.Length == 0 || startInTray)
+                && paths is null
+                && UpdateService.Installed
+                && UpdateService.AutoInstall(prefs)
+                && UpdateService.Current.Pending(out startupUpdateFailure) is { ManualOnly: false } pendingUpdate)
+            {
+                try
+                {
+                    UpdateService.Current.Launch(pendingUpdate, startInTray);
+                    activation.Dispose();
+                    Exit();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    startupUpdateFailure = ex;
+                }
+            }
+
+            window = new MainWindow(prefs, startupUpdateFailure);
             window.Closed += (_, _) => activation.Dispose();
-            window.Present(paths);
+            window.Present(paths, startInTray: startInTray && paths is null);
         }
         catch (Exception ex)
         {

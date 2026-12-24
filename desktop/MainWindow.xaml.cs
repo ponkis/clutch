@@ -29,9 +29,12 @@ namespace Clutch;
 public sealed partial class MainWindow : Window
 {
     private const nuint SubclassId = 0x434C5443; // 'CLTC'
+    private const uint WM_QUERYENDSESSION = 0x0011;
+    private const uint WM_ENDSESSION = 0x0016;
     private const uint WM_GETMINMAXINFO = 0x0024;
     private const uint WM_NCLBUTTONDBLCLK = 0x00A3;
     private const uint WM_SYSCOMMAND = 0x0112;
+    private const nuint HTCAPTION = 2;
     private const nuint SC_MAXIMIZE = 0xF030;
     private const int GWL_STYLE = -16;
     private const nint WS_MAXIMIZEBOX = 0x00010000;
@@ -191,9 +194,12 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer localSendTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(3.2) };
     private readonly DispatcherTimer saveWindowSizeTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly DispatcherTimer trayRetryTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private readonly Dictionary<string, string[]> tempFilesByShare = new();
     private readonly nint hwnd;
     private readonly SubclassProc subclassDelegate;
+    private readonly TrayIcon trayIcon;
+    private readonly TrayMenu trayMenu;
     private Preferences settings;
     private Share[] live = [];
     private Share? selected;
@@ -202,10 +208,12 @@ public sealed partial class MainWindow : Window
     private (string Label, Action? Click)[] heroCrumbs = [];
     private Color accentColor, liveAccentColor, dropDashRestColor, dropDashHoverColor, dropDashActiveColor;
     private uint lastDpi;
+    private int trayRetryAttempts;
     private WindowSizeDip currentWindowDip;
+    private WindowRestoreSnapshot? maximizeRestore;
     private ResponsiveLayoutTier layoutTier = new(WidthTier.Medium, HeightTier.Medium);
-    private bool layoutApplied, applyingWindowBounds, windowSizeDirty;
-    private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance;
+    private bool layoutApplied, applyingWindowBounds, windowSizeDirty, pendingStartupActivation, hiddenInTray, maximizePending, handlingNativeMaximize, windowClosed;
+    private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance, showingTrayMenu, trayDialogActive, trayDialogRestoreRequested;
 
     private bool AnimationsEnabled => settings.Animations;
 
@@ -230,27 +238,39 @@ public sealed partial class MainWindow : Window
     [DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint hwnd, uint msg, nuint wParam, nint lParam);
 
-    internal MainWindow(Preferences? initialPreferences = null)
+    internal MainWindow(Preferences? initialPreferences = null, Exception? startupUpdateFailure = null)
     {
         settings = (initialPreferences ?? Preferences.Read()).Normalized();
+        sessionDeviceName = settings.DeviceName;
+        host.ConfigureDeviceName(settings.DeviceName);
+        InitializeUpdates(startupUpdateFailure);
         if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var bootRgb))
             WriteAccentOverridesToDictionary(Application.Current.Resources, AccentPalette.ComputeRamp(bootRgb));
         InitializeComponent();
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleStrip);
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico"));
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Clutch.ico");
+        AppWindow.SetIcon(iconPath);
+        trayMenu = new TrayMenu(hwnd, iconPath);
+        TrayMenu.ApplyNativeTheme(hwnd, settings.Theme);
+        trayIcon = new TrayIcon(
+            hwnd,
+            iconPath,
+            onActivate: () => DispatcherQueue.TryEnqueue(RestoreFromTray),
+            onContextMenu: (x, y) => DispatcherQueue.TryEnqueue(() => ShowTrayMenu(x, y)));
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(Root_KeyDown), false);
 
-        // Enable bounded resizing while keeping minimize/maximize buttons hidden so only Close (X) appears.
+        // Enable bounded resizing along with minimize and maximize buttons;
+        // maximize is intercepted to resize the window to its current max bounds.
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsResizable = true;
-            presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
+            presenter.IsMaximizable = true;
+            presenter.IsMinimizable = true;
         }
         nint style = GetWindowLongPtr(hwnd, GWL_STYLE);
-        SetWindowLongPtr(hwnd, GWL_STYLE, (style | WS_THICKFRAME) & ~(WS_MAXIMIZEBOX | WS_MINIMIZEBOX));
+        SetWindowLongPtr(hwnd, GWL_STYLE, style | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX);
         SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 
         subclassDelegate = HandleWindowMessage;
@@ -291,6 +311,8 @@ public sealed partial class MainWindow : Window
         {
             UpdateResponsiveLayout(force: true);
             ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+            StartUpdateServicesIfNeeded();
+            _ = ShowUpdatedSuccessfullyIfNeededAsync();
         };
         Root.SizeChanged += (_, _) => UpdateResponsiveLayout();
         Root.ActualThemeChanged += (_, _) =>
@@ -300,6 +322,45 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Changed += (_, args) =>
         {
+            if (pendingStartupActivation
+                && !hiddenInTray
+                && AppWindow.IsVisible
+                && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Minimized })
+            {
+                pendingStartupActivation = false;
+                Activate();
+                UpdateResponsiveLayout(force: true);
+                ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+            }
+            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized })
+            {
+                if (!handlingNativeMaximize && !applyingWindowBounds)
+                {
+                    handlingNativeMaximize = true;
+                    if (!DispatcherQueue.TryEnqueue(() =>
+                    {
+                        try
+                        {
+                            if (windowClosed || exiting) return;
+                            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } p)
+                            {
+                                applyingWindowBounds = true;
+                                try { p.Restore(); }
+                                finally { applyingWindowBounds = false; }
+                                ApplyMaximizeToCurrentBounds(allowRestoreToggle: true);
+                            }
+                        }
+                        finally
+                        {
+                            handlingNativeMaximize = false;
+                        }
+                    }))
+                    {
+                        handlingNativeMaximize = false;
+                    }
+                }
+                return;
+            }
             uint dpi = WindowSizing.NormalizeDpi(GetDpiForWindow(hwnd));
             if (dpi != lastDpi)
             {
@@ -315,9 +376,34 @@ public sealed partial class MainWindow : Window
             saveWindowSizeTimer.Stop();
             FlushWindowSizePreference();
         };
+        trayRetryTimer.Tick += (_, _) =>
+        {
+            if (windowClosed || exiting || !hiddenInTray || trayIcon.IsVisible)
+            {
+                trayRetryTimer.Stop();
+                return;
+            }
+            if (trayIcon.Show(TrayPolicy.FormatTooltip(live.Length)))
+            {
+                trayRetryTimer.Stop();
+                return;
+            }
+            if (++trayRetryAttempts >= 5)
+            {
+                trayRetryTimer.Stop();
+                RestoreFromTray();
+            }
+        };
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
+            windowClosed = true;
+            hiddenInTray = false;
+            StopUpdates();
+            notifications.Dispose();
+            trayRetryTimer.Stop();
+            trayMenu.Dispose();
+            trayIcon.Dispose();
             saveWindowSizeTimer.Stop();
             FlushWindowSizePreference(silent: true);
             RemoveWindowSubclass(hwnd, subclassDelegate, SubclassId);
@@ -346,10 +432,35 @@ public sealed partial class MainWindow : Window
 
     private nint HandleWindowMessage(nint window, uint msg, nuint wParam, nint lParam, nuint id, nuint refData)
     {
-        if (msg == WM_NCLBUTTONDBLCLK)
+        if (trayIcon.TryHandleWindowMessage(msg, wParam, lParam))
             return 0;
+        if (msg == WM_QUERYENDSESSION)
+            return 1;
+        if (msg == WM_ENDSESSION)
+        {
+            if (wParam != 0)
+            {
+                exiting = true;
+                hiddenInTray = false;
+                StopUpdates();
+                notifications.Dispose();
+                trayRetryTimer.Stop();
+                trayMenu.Dispose();
+                trayIcon.Dispose();
+                FlushWindowSizePreference(silent: true);
+            }
+            return 0;
+        }
+        if (msg == WM_NCLBUTTONDBLCLK && wParam == HTCAPTION)
+        {
+            QueueMaximizeToCurrentBounds();
+            return 0;
+        }
         if (msg == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_MAXIMIZE)
+        {
+            QueueMaximizeToCurrentBounds();
             return 0;
+        }
         if (msg == WM_GETMINMAXINFO && lParam != 0)
         {
             nint result = DefSubclassProc(window, msg, wParam, lParam);
@@ -357,6 +468,8 @@ public sealed partial class MainWindow : Window
             var (workW, workH) = GetMonitorWorkSizePx(window);
             var bounds = WindowSizing.ComputeTrackBoundsPx(dpi, workW, workH);
             var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            mmi.ptMaxSize.X = bounds.MaxWidth;
+            mmi.ptMaxSize.Y = bounds.MaxHeight;
             mmi.ptMinTrackSize.X = bounds.MinWidth;
             mmi.ptMinTrackSize.Y = bounds.MinHeight;
             mmi.ptMaxTrackSize.X = bounds.MaxWidth;
@@ -365,6 +478,85 @@ public sealed partial class MainWindow : Window
             return result;
         }
         return DefSubclassProc(window, msg, wParam, lParam);
+    }
+
+    private void QueueMaximizeToCurrentBounds()
+    {
+        if (maximizePending || windowClosed || exiting) return;
+        maximizePending = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            maximizePending = false;
+            ApplyMaximizeToCurrentBounds(allowRestoreToggle: true);
+        }))
+        {
+            maximizePending = false;
+        }
+    }
+
+    private void ApplyMaximizeToCurrentBounds(bool allowRestoreToggle)
+    {
+        if (windowClosed || exiting) return;
+
+        bool wasMinimized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (wasMinimized && AppWindow.Presenter is OverlappedPresenter minimizedPresenter)
+        {
+            applyingWindowBounds = true;
+            try { minimizedPresenter.Restore(); }
+            finally { applyingWindowBounds = false; }
+            Activate();
+            SetForegroundWindow(hwnd);
+        }
+
+        uint dpi = WindowSizing.NormalizeDpi(GetDpiForWindow(hwnd));
+        lastDpi = dpi;
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var pos = AppWindow.Position;
+        var size = AppWindow.Size;
+        var currentRect = new WindowRectPx(pos.X, pos.Y, size.Width, size.Height);
+
+        var transition = WindowSizing.ComputeMaximizeTransition(
+            currentRect,
+            currentWindowDip,
+            maximizeRestore,
+            dpi,
+            area.X,
+            area.Y,
+            area.Width,
+            area.Height,
+            allowRestoreToggle: allowRestoreToggle && !wasMinimized);
+
+        applyingWindowBounds = true;
+        try
+        {
+            AppWindow.MoveAndResize(new RectInt32(
+                transition.TargetRect.X,
+                transition.TargetRect.Y,
+                transition.TargetRect.Width,
+                transition.TargetRect.Height));
+        }
+        finally
+        {
+            applyingWindowBounds = false;
+        }
+
+        var actualPos = AppWindow.Position;
+        maximizeRestore = transition.NextRestore is { } snapshot
+            ? snapshot with { MaximizedX = actualPos.X, MaximizedY = actualPos.Y }
+            : null;
+
+        var actualSize = AppWindow.Size;
+        var actualDip = actualSize.Width > 0 && actualSize.Height > 0
+            ? WindowSizing.ToDipClamped(actualSize.Width, actualSize.Height, dpi)
+            : transition.TargetDip;
+        if (actualDip != currentWindowDip)
+        {
+            currentWindowDip = actualDip;
+            windowSizeDirty = true;
+            saveWindowSizeTimer.Stop();
+            saveWindowSizeTimer.Start();
+        }
+        UpdateResponsiveLayout();
     }
 
     private static (int Width, int Height) GetMonitorWorkSizePx(nint window)
@@ -404,7 +596,7 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowResized(uint dpi)
     {
-        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized or OverlappedPresenterState.Maximized })
             return;
         var size = AppWindow.Size;
         if (size.Width <= 0 || size.Height <= 0) return;
@@ -412,6 +604,7 @@ public sealed partial class MainWindow : Window
         var nextDip = WindowSizing.ToDipClamped(size.Width, size.Height, dpi);
         if (nextDip == currentWindowDip) return;
         currentWindowDip = nextDip;
+        maximizeRestore = null;
         windowSizeDirty = true;
         saveWindowSizeTimer.Stop();
         saveWindowSizeTimer.Start();
@@ -721,6 +914,7 @@ public sealed partial class MainWindow : Window
             ElementTheme targetTheme = ResolveRequestedTheme();
             bool isLight = ResolveIsLightTheme();
             ApplyTitleBarColors(isLight);
+            TrayMenu.ApplyNativeTheme(hwnd, settings.Theme);
 
             AccentRamp ramp;
             if (settings.AccentMode == "custom" && RgbColor.TryParseHex(settings.AccentColor, out var customRgb))
@@ -1288,6 +1482,8 @@ public sealed partial class MainWindow : Window
     private void ApplyLocalizationLive()
     {
         ApplyLocalizationStatic();
+        if (hiddenInTray)
+            trayIcon.UpdateTooltip(TrayPolicy.FormatTooltip(live.Length));
         if (Home.Visibility == Visibility.Visible)
         {
             SetHero([(Loc.Get("HeroShareNearby"), null)], showBack: false, showSettingsBtn: true);
@@ -1300,15 +1496,269 @@ public sealed partial class MainWindow : Window
         _ = host.SyncLocaleAsync();
     }
 
-    internal async void Present(string[]? paths)
+    internal async void Present(string[]? paths, bool startInTray = false)
     {
+        if (startInTray && (paths == null || paths.Length == 0))
+        {
+            HideToTray(startupLaunch: true);
+            StartUpdateServicesIfNeeded();
+            if (asking || busy) return;
+            await Run(ShowHome);
+            return;
+        }
+
+        bool needsFirstActivationRefresh = pendingStartupActivation;
+        if (trayDialogActive)
+            trayDialogRestoreRequested = true;
+        trayRetryTimer.Stop();
+        trayIcon.Hide();
+        hiddenInTray = false;
+        pendingStartupActivation = false;
+        AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         Activate();
         SetForegroundWindow(hwnd);
+        if (needsFirstActivationRefresh)
+        {
+            UpdateResponsiveLayout(force: true);
+            ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+        }
+        StartUpdateServicesIfNeeded();
+        _ = ShowUpdatedSuccessfullyIfNeededAsync();
         if (asking || busy) return;
         if (paths == null || paths.Length == 0) await Run(ShowHome);
         else await Run(() => Configure(paths, fromExplorer: true));
+    }
+
+    private void HideToTray(bool startupLaunch = false)
+    {
+        if (windowClosed || exiting) return;
+        bool shown = trayIcon.Show(TrayPolicy.FormatTooltip(live.Length));
+        if (!shown && !startupLaunch)
+        {
+            // Fallback if the shell notification area refused the icon: keep the app reachable in the taskbar.
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+                presenter.Minimize();
+            return;
+        }
+
+        hiddenInTray = true;
+        if (startupLaunch)
+        {
+            pendingStartupActivation = true;
+            if (!shown)
+            {
+                trayRetryAttempts = 0;
+                trayRetryTimer.Start();
+            }
+        }
+        AppWindow.Hide();
+    }
+
+    private void RestoreFromTray()
+    {
+        if (windowClosed || exiting) return;
+        trayRetryTimer.Stop();
+        trayIcon.Hide();
+        hiddenInTray = false;
+        AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        Activate();
+        SetForegroundWindow(hwnd);
+        if (pendingStartupActivation)
+        {
+            pendingStartupActivation = false;
+            UpdateResponsiveLayout(force: true);
+            ApplyAppearance(refreshThemeResources: settings.AccentMode == "custom");
+        }
+        _ = ShowUpdatedSuccessfullyIfNeededAsync();
+    }
+
+    private void ShowTrayMenu(int anchorX, int anchorY)
+    {
+        if (windowClosed || exiting || !hiddenInTray || showingTrayMenu) return;
+        showingTrayMenu = true;
+        TrayMenuCommand command;
+        try
+        {
+            command = trayMenu.Show(anchorX, anchorY, settings.Theme, settings.Turbo, readyUpdate?.Version);
+        }
+        finally
+        {
+            showingTrayMenu = false;
+        }
+
+        switch (command)
+        {
+            case TrayMenuCommand.Open:
+                RestoreFromTray();
+                break;
+            case TrayMenuCommand.ToggleTurbo:
+                _ = HandleTrayTurboToggleAsync();
+                break;
+            case TrayMenuCommand.InstallUpdate:
+                _ = HandleTrayInstallUpdateAsync();
+                break;
+            case TrayMenuCommand.Settings:
+                _ = HandleTrayOpenSettingsAsync();
+                break;
+            case TrayMenuCommand.Exit:
+                _ = HandleTrayExitAsync();
+                break;
+        }
+    }
+
+    private async Task HandleTrayOpenSettingsAsync()
+    {
+        if (windowClosed || exiting) return;
+        RestoreFromTray();
+        if (asking) return;
+        await Run(OpenSettingsRoot);
+    }
+
+    private async Task HandleTrayTurboToggleAsync()
+    {
+        if (windowClosed || exiting || asking || busy) return;
+        bool enable = !settings.Turbo;
+        if (!enable)
+        {
+            await SetTurboEnabledAsync(false);
+            return;
+        }
+
+        await RunTrayWindowDialogAsync(async () =>
+        {
+            await SetTurboEnabledAsync(true);
+            return false;
+        });
+    }
+
+    private async Task HandleTrayExitAsync()
+    {
+        if (windowClosed || exiting || asking) return;
+        await RunTrayWindowDialogAsync(async () =>
+        {
+            var prompt = TrayPolicy.ResolveExitPrompt(live.Length);
+            string body = prompt.Kind switch
+            {
+                TrayExitPromptKind.ActiveOne => Loc.Get("TrayExitConfirmActiveOne"),
+                TrayExitPromptKind.ActiveMany => Loc.Get("TrayExitConfirmActiveMany", prompt.ActiveLinkCount),
+                _ => Loc.Get("TrayExitConfirmBody")
+            };
+
+            bool confirmed;
+            if (prompt.HasActiveLinks)
+            {
+                confirmed = await ConfirmWarningAsync(
+                    Loc.Get("TrayExitConfirmTitle"),
+                    body,
+                    Loc.Get("StopAndExit"),
+                    defaultButton: ContentDialogButton.Close);
+            }
+            else
+            {
+                if (asking) return false;
+                asking = true;
+                try
+                {
+                    var dialog = CreateDialog(
+                        Loc.Get("TrayExitConfirmTitle"),
+                        body,
+                        Loc.Get("Exit"),
+                        Loc.Get("Cancel"),
+                        defaultButton: ContentDialogButton.Primary);
+                    confirmed = await dialog.ShowAsync() == ContentDialogResult.Primary;
+                }
+                finally
+                {
+                    asking = false;
+                }
+            }
+
+            if (confirmed && !windowClosed && !exiting)
+            {
+                exiting = true;
+                trayIcon.Hide();
+                DispatcherQueue.TryEnqueue(Close);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /// <summary>
+    /// Temporarily surfaces Clutch's main window to display a native ContentDialog
+    /// triggered from the system tray, then returns to the tray unless the action
+    /// requested exit or Clutch was explicitly restored in the meantime.
+    /// </summary>
+    private async Task RunTrayWindowDialogAsync(Func<Task<bool>> showDialogAndReturnStayOpenOrExit)
+    {
+        bool wasHiddenInTray = hiddenInTray;
+        bool keepOpen = false;
+        bool stayOrExit = false;
+
+        if (wasHiddenInTray)
+        {
+            trayDialogActive = true;
+            trayDialogRestoreRequested = false;
+            RestoreFromTray();
+            if (!await EnsureRootLoadedAsync())
+            {
+                trayDialogActive = false;
+                trayDialogRestoreRequested = false;
+                return;
+            }
+        }
+
+        try
+        {
+            stayOrExit = await showDialogAndReturnStayOpenOrExit();
+        }
+        finally
+        {
+            keepOpen = trayDialogRestoreRequested;
+            trayDialogActive = false;
+            trayDialogRestoreRequested = false;
+        }
+
+        if (wasHiddenInTray && !stayOrExit && !keepOpen && !exiting && !windowClosed)
+            HideToTray();
+    }
+
+    private Task<bool> EnsureRootLoadedAsync()
+    {
+        if (windowClosed || exiting)
+            return Task.FromResult(false);
+        if (Root.IsLoaded && Root.XamlRoot != null)
+            return Task.FromResult(true);
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Cleanup()
+        {
+            Root.Loaded -= OnLoaded;
+            Closed -= OnClosed;
+        }
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            Cleanup();
+            tcs.TrySetResult(!windowClosed && !exiting && Root.XamlRoot != null);
+        }
+        void OnClosed(object sender, WindowEventArgs e)
+        {
+            Cleanup();
+            tcs.TrySetResult(false);
+        }
+
+        Root.Loaded += OnLoaded;
+        Closed += OnClosed;
+        if (Root.IsLoaded && Root.XamlRoot != null)
+        {
+            Cleanup();
+            return Task.FromResult(true);
+        }
+        return tcs.Task;
     }
 
     private async Task Run(Func<Task> operation)
@@ -1614,6 +2064,60 @@ public sealed partial class MainWindow : Window
         string linksTip = live.Length == 0 ? Loc.Get("NoActiveLinks") : Loc.Get("ActiveLinksCount", live.Length);
         ToolTipService.SetToolTip(StatusLinksBtn, linksTip);
         AutomationProperties.SetName(StatusLinksBtn, linksTip);
+        UpdateStatusBarUpdateIndicator();
+    }
+
+    private static Canvas CreateCautionIcon(bool isLight)
+    {
+        Color cautionColor = isLight
+            ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
+            : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
+        Color cautionTint = isLight
+            ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
+            : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
+        var cautionBrush = new SolidColorBrush(cautionColor);
+
+        var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
+        triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
+        triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
+        triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
+        triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
+        triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
+        var triangleGeo = new PathGeometry();
+        triangleGeo.Figures.Add(triangleFigure);
+
+        var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
+        bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
+        var bangGeo = new PathGeometry();
+        bangGeo.Figures.Add(bangFigure);
+
+        var warnCanvas = new Canvas { Width = 24, Height = 22 };
+        warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = triangleGeo,
+            Fill = new SolidColorBrush(cautionTint),
+            Stroke = cautionBrush,
+            StrokeThickness = 1.5,
+            StrokeLineJoin = PenLineJoin.Round
+        });
+        warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = bangGeo,
+            Stroke = cautionBrush,
+            StrokeThickness = 1.8,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        });
+        var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 2.1,
+            Height = 2.1,
+            Fill = cautionBrush
+        };
+        Canvas.SetLeft(warnDot, 10.95);
+        Canvas.SetTop(warnDot, 16.0);
+        warnCanvas.Children.Add(warnDot);
+        return warnCanvas;
     }
 
     private async Task<bool> ConfirmWarningAsync(
@@ -1626,61 +2130,12 @@ public sealed partial class MainWindow : Window
         asking = true;
         try
         {
-            Color cautionColor = isLightTheme
-                ? Color.FromArgb(255, 0x9D, 0x5D, 0x00)
-                : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
-            Color cautionTint = isLightTheme
-                ? Color.FromArgb(0x1C, 0xC4, 0x82, 0x00)
-                : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
-            var cautionBrush = new SolidColorBrush(cautionColor);
-
-            var triangleFigure = new PathFigure { StartPoint = new Point(10.4, 2.8), IsClosed = true, IsFilled = true };
-            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(12.0, 0.2), Point2 = new Point(13.6, 2.8) });
-            triangleFigure.Segments.Add(new LineSegment { Point = new Point(22.1, 18.2) });
-            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(23.5, 20.8), Point2 = new Point(20.5, 20.8) });
-            triangleFigure.Segments.Add(new LineSegment { Point = new Point(3.5, 20.8) });
-            triangleFigure.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(0.5, 20.8), Point2 = new Point(1.9, 18.2) });
-            var triangleGeo = new PathGeometry();
-            triangleGeo.Figures.Add(triangleFigure);
-
-            var bangFigure = new PathFigure { StartPoint = new Point(12.0, 7.8), IsClosed = false, IsFilled = false };
-            bangFigure.Segments.Add(new LineSegment { Point = new Point(12.0, 13.6) });
-            var bangGeo = new PathGeometry();
-            bangGeo.Figures.Add(bangFigure);
-
-            var warnCanvas = new Canvas { Width = 24, Height = 22 };
-            warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = triangleGeo,
-                Fill = new SolidColorBrush(cautionTint),
-                Stroke = cautionBrush,
-                StrokeThickness = 1.5,
-                StrokeLineJoin = PenLineJoin.Round
-            });
-            warnCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = bangGeo,
-                Stroke = cautionBrush,
-                StrokeThickness = 1.8,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round
-            });
-            var warnDot = new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 2.1,
-                Height = 2.1,
-                Fill = cautionBrush
-            };
-            Canvas.SetLeft(warnDot, 10.95);
-            Canvas.SetTop(warnDot, 16.0);
-            warnCanvas.Children.Add(warnDot);
-
             var iconView = new Viewbox
             {
                 Height = 68,
                 Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = warnCanvas
+                Child = CreateCautionIcon(isLightTheme)
             };
             var text = new TextBlock
             {
@@ -1779,9 +2234,9 @@ public sealed partial class MainWindow : Window
         await Refresh(force: true);
     }
 
-    private async Task EnsureSessionDeviceNameAsync()
+    private async Task EnsureSessionDeviceNameAsync(bool forceRefresh = false)
     {
-        if (!string.IsNullOrEmpty(sessionDeviceName)) return;
+        if (!forceRefresh && !string.IsNullOrEmpty(sessionDeviceName)) return;
         try
         {
             var info = await host.Send<SessionInfo>(new { op = "sessionInfo" });
@@ -1800,6 +2255,8 @@ public sealed partial class MainWindow : Window
         bool changed = force || !live.SequenceEqual(items);
         live = items;
         UpdateStatusBar();
+        if (hiddenInTray)
+            trayIcon.UpdateTooltip(TrayPolicy.FormatTooltip(live.Length));
         if (selected != null && live.All(item => item.Id != selected.Id))
         {
             await ShowHome(back: true);
@@ -2108,9 +2565,21 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (exiting || (live.Length == 0 && !busy && selected == null)) return;
+        bool hasActiveWork = live.Length > 0 || busy || selected != null;
+        var action = TrayPolicy.ResolveCloseAction(settings.CloseToTray, hasActiveWork, exiting);
+        if (action == WindowCloseAction.ExitImmediately)
+            return;
+
         args.Cancel = true;
-        if (asking || busy) return;
+        if (asking) return;
+
+        if (action == WindowCloseAction.HideToTray)
+        {
+            HideToTray();
+            return;
+        }
+
+        if (busy) return;
         asking = true;
         try
         {

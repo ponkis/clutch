@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "clutch-shell"
-version = "0.1.3"
+version = "1.0.0"
