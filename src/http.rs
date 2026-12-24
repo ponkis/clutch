@@ -284,11 +284,13 @@ async fn route(
             .unwrap_or_default()
             .chars()
             .filter(|c| !c.is_whitespace() && *c != '-')
+            .take(12)
             .collect();
-        let matched = share
-            .pin
-            .as_deref()
-            .is_some_and(|expected| bool::from(expected.as_bytes().ct_eq(submitted.as_bytes())));
+        let valid_pin_shape = submitted.len() == 8 && submitted.bytes().all(|b| b.is_ascii_digit());
+        let matched = valid_pin_shape
+            && share.pin.as_deref().is_some_and(|expected| {
+                bool::from(expected.as_bytes().ct_eq(submitted.as_bytes()))
+            });
         if matched {
             if let Ok(mut throttle) = share.pin_throttle.lock() {
                 throttle.record_success(peer_ip);
@@ -380,7 +382,15 @@ async fn route(
                     return StatusCode::BAD_REQUEST.into_response();
                 };
                 let folder_name = folder_name.trim().to_owned();
-                if folder_name.is_empty() || folder_name.contains(['/', '\\']) {
+                let invalid_folder_name = folder_name.is_empty()
+                    || folder_name.chars().count() > 180
+                    || matches!(folder_name.as_str(), "." | "..")
+                    || folder_name.ends_with('.')
+                    || folder_name.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                    });
+                if invalid_folder_name {
                     return StatusCode::BAD_REQUEST.into_response();
                 }
                 let target_rel = if relative.is_empty() {

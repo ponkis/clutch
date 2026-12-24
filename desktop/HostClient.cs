@@ -27,7 +27,7 @@ internal sealed record LocalSendTransfer(string Status, string? PeerFingerprint,
     int FilesTotal, int FilesSent, ulong BytesTotal, ulong BytesSent, string? CurrentFile, string Message);
 
 internal sealed record LocalSendSnapshot(string Alias, string Addr, int Port,
-    LocalSendPeer[] Devices, LocalSendTransfer Transfer);
+    LocalSendPeer[] Devices, LocalSendTransfer Transfer, bool Scanning = false);
 
 internal sealed record Qr(int Width, string Cells);
 

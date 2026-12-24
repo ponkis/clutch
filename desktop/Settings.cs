@@ -19,7 +19,7 @@ namespace Clutch;
 internal sealed class BreadcrumbLink : ContentControl
 {
     private readonly Action onClick;
-    private readonly TextBlock label;
+    private readonly MarqueeText label;
 
     public BreadcrumbLink(string text, Action onClick, double fontSize = 26)
     {
@@ -28,17 +28,14 @@ internal sealed class BreadcrumbLink : ContentControl
         UseSystemFocusVisuals = true;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
         AutomationProperties.SetName(this, text);
-        ToolTipService.SetToolTip(this, text);
 
-        label = new TextBlock
+        label = new MarqueeText
         {
             Text = text,
             FontSize = fontSize,
             FontWeight = FontWeights.SemiBold,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.Resources["SecondaryText"]
+            TextStyle = (Style)Application.Current.Resources["SecondaryText"]
         };
         Content = label;
         VerticalAlignment = VerticalAlignment.Center;
@@ -65,17 +62,17 @@ internal sealed class BreadcrumbLink : ContentControl
         bool isLight = ActualTheme == ElementTheme.Light;
         if (!hovering)
         {
-            label.Style = (Style)Application.Current.Resources["SecondaryText"];
+            label.TextStyle = (Style)Application.Current.Resources["SecondaryText"];
             label.Opacity = 1.0;
         }
         else if (isLight)
         {
-            label.Style = (Style)Application.Current.Resources["PrimaryText"];
+            label.TextStyle = (Style)Application.Current.Resources["PrimaryText"];
             label.Opacity = pressed ? 0.72 : 0.90;
         }
         else
         {
-            label.Style = (Style)Application.Current.Resources["SecondaryText"];
+            label.TextStyle = (Style)Application.Current.Resources["SecondaryText"];
             label.Opacity = pressed ? 0.45 : 0.62;
         }
     }
@@ -161,6 +158,7 @@ public sealed partial class MainWindow
     {
         updatesCardProgressBar = null;
         updatesCardProgressLabel = null;
+        aboutVersionPillProgressLabel = null;
         UpdateSettingsHero();
         SettingsCards.Children.Clear();
         switch (settingsRoute)
@@ -342,10 +340,11 @@ public sealed partial class MainWindow
         var nameBox = new TextBox
         {
             Text = initialName,
-            MaxLength = Preferences.MaxDeviceNameLength,
+            MaxLength = InputSanitizer.MaxDeviceNameLength,
             PlaceholderText = Loc.Get("DeviceNamePlaceholder"),
             VerticalAlignment = VerticalAlignment.Center
         };
+        AttachInputFilter(nameBox, InputSanitizer.SanitizeDeviceNameInput);
         AutomationProperties.SetName(nameBox, Loc.Get("DeviceNameTitle"));
 
         var saveBtn = new Button
@@ -358,6 +357,28 @@ public sealed partial class MainWindow
             IsEnabled = false
         };
 
+        var randomizeIcon = new FontIcon
+        {
+            Glyph = "\uE8B1",
+            FontSize = 14,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var randomizeRing = new ProgressRing
+        {
+            Width = 16,
+            Height = 16,
+            MinWidth = 16,
+            MinHeight = 16,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsActive = false,
+            Visibility = Visibility.Collapsed
+        };
+        var randomizeContent = new Grid { Width = 18, Height = 18 };
+        randomizeContent.Children.Add(randomizeIcon);
+        randomizeContent.Children.Add(randomizeRing);
+
         var randomizeBtn = new Button
         {
             Style = (Style)Application.Current.Resources["Choice"],
@@ -365,7 +386,7 @@ public sealed partial class MainWindow
             Height = 32,
             Padding = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new FontIcon { Glyph = "\uE8B1", FontSize = 14 }
+            Content = randomizeContent
         };
         ToolTipService.SetToolTip(randomizeBtn, Loc.Get("RandomizeDeviceName"));
         AutomationProperties.SetName(randomizeBtn, Loc.Get("RandomizeDeviceName"));
@@ -379,6 +400,7 @@ public sealed partial class MainWindow
             saveBtn.IsEnabled = false;
             randomizeBtn.IsEnabled = false;
             nameBox.IsEnabled = false;
+            using var loading = BeginGlobalLoading();
             try
             {
                 string? normalized = Preferences.NormalizeDeviceName(nameBox.Text);
@@ -424,28 +446,29 @@ public sealed partial class MainWindow
             if (updating) return;
             updating = true;
             saveBtn.IsEnabled = false;
-            randomizeBtn.IsEnabled = false;
             nameBox.IsEnabled = false;
             try
             {
-                var info = await host.Send<SessionInfo>(new { op = "randomizeDeviceName" });
-                sessionDeviceName = info.DeviceName;
-                host.ConfigureDeviceName(info.DeviceName);
-                SaveSettings(settings with { DeviceName = info.DeviceName });
-                committedText = info.DeviceName;
-                nameBox.Text = info.DeviceName;
-                modeLabel.Text = Loc.Get("DeviceNameModeSaved");
-                Message(Loc.Get("DeviceNameUpdated", info.DeviceName));
-            }
-            catch (Exception ex)
-            {
-                ShowError(ex);
+                await RunButtonLoadingAsync(randomizeBtn, randomizeIcon, randomizeRing, async _ =>
+                {
+                    try
+                    {
+                        var info = await host.Send<SessionInfo>(new { op = "randomizeDeviceName" });
+                        sessionDeviceName = info.DeviceName;
+                        host.ConfigureDeviceName(info.DeviceName);
+                        SaveSettings(settings with { DeviceName = info.DeviceName });
+                        committedText = info.DeviceName;
+                        nameBox.Text = info.DeviceName;
+                        modeLabel.Text = Loc.Get("DeviceNameModeSaved");
+                        Message(Loc.Get("DeviceNameUpdated", info.DeviceName));
+                    }
+                    catch (Exception ex) { ShowError(ex); }
+                });
             }
             finally
             {
                 updating = false;
                 nameBox.IsEnabled = true;
-                randomizeBtn.IsEnabled = true;
                 saveBtn.IsEnabled = IsDirty();
             }
         }
@@ -499,25 +522,84 @@ public sealed partial class MainWindow
 
         var networkPicker = new ComboBox
         {
-            Width = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 260 : 230),
+            Width = compact ? double.NaN : (layoutTier.IsExpandedWidth ? 235 : 205),
             HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
         };
         networkPicker.ItemsSource = cachedNetworks;
         networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
             ?? cachedNetworks.FirstOrDefault();
+        bool refreshingNetworks = false;
         networkPicker.SelectionChanged += (_, _) =>
         {
+            if (refreshingNetworks) return;
             if (networkPicker.SelectedItem is Network net && net.Ip != settings.Ip)
             {
                 SaveSettings(settings with { Ip = net.Ip });
                 Message(Loc.Get("DefaultNetworkSet", net.DisplayName));
             }
         };
+
+        var refreshNetIcon = new FontIcon
+        {
+            Glyph = "\uE72C",
+            FontSize = 13,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var refreshNetRing = new ProgressRing
+        {
+            Width = 16,
+            Height = 16,
+            MinWidth = 16,
+            MinHeight = 16,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsActive = false,
+            Visibility = Visibility.Collapsed
+        };
+        var refreshNetContent = new Grid { Width = 18, Height = 18 };
+        refreshNetContent.Children.Add(refreshNetIcon);
+        refreshNetContent.Children.Add(refreshNetRing);
+        var refreshNetBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["Choice"],
+            Width = 34,
+            Height = 32,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = refreshNetContent
+        };
+        ToolTipService.SetToolTip(refreshNetBtn, Loc.Get("Refresh"));
+        AutomationProperties.SetName(refreshNetBtn, Loc.Get("Refresh"));
+        refreshNetBtn.Click += async (_, _) =>
+        {
+            await RunButtonLoadingAsync(refreshNetBtn, refreshNetIcon, refreshNetRing, async _ =>
+            {
+                refreshingNetworks = true;
+                try
+                {
+                    cachedNetworks = await host.Send<Network[]>(new { op = "networks" });
+                    networkPicker.ItemsSource = cachedNetworks;
+                    networkPicker.SelectedItem = cachedNetworks.FirstOrDefault(n => n.Ip == settings.Ip)
+                        ?? cachedNetworks.FirstOrDefault();
+                }
+                catch (Exception ex) { ShowError(ex); }
+                finally { refreshingNetworks = false; }
+            });
+        };
+
+        var networkControl = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        networkControl.ColumnDefinitions.Add(new() { Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        networkControl.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(refreshNetBtn, 1);
+        networkControl.Children.Add(networkPicker);
+        networkControl.Children.Add(refreshNetBtn);
+
         SettingsCards.Children.Add(ControlCard(
             Loc.Get("DefaultConnection"),
             Loc.Get("DefaultConnectionDesc"),
-            networkPicker,
+            networkControl,
             stackInCompact: true));
         SettingsCards.Children.Add(CautionCard(
             Loc.Get("CautionTitle"),
@@ -757,17 +839,6 @@ public sealed partial class MainWindow
             CornerRadius = new CornerRadius(13),
             Background = fill
         };
-        if (activeCustomColor is { } checkedCustom)
-        {
-            inner.Children.Add(new FontIcon
-            {
-                Glyph = "\uE73E",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(ToWinColor(AccentPalette.ContrastingForeground(checkedCustom))),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
 
         var btn = new Button
         {
@@ -788,7 +859,6 @@ public sealed partial class MainWindow
     private Button BuildColorSwatch(RgbColor color, string label, bool isSelected, Action onClick)
     {
         Color winColor = ToWinColor(color);
-        Color checkColor = ToWinColor(AccentPalette.ContrastingForeground(color));
 
         var inner = new Grid
         {
@@ -797,17 +867,6 @@ public sealed partial class MainWindow
             CornerRadius = new CornerRadius(13),
             Background = new SolidColorBrush(winColor)
         };
-        if (isSelected)
-        {
-            inner.Children.Add(new FontIcon
-            {
-                Glyph = "\uE73E",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(checkColor),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
 
         var btn = new Button
         {
@@ -870,11 +929,32 @@ public sealed partial class MainWindow
             actionLabel = Loc.Get("CheckForUpdates");
         }
 
+        UIElement actionLeading = checkingUpdates && !backgroundDownloading
+            ? new Grid
+            {
+                Width = 18,
+                Height = 18,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new ProgressRing
+                    {
+                        Width = 16,
+                        Height = 16,
+                        MinWidth = 16,
+                        MinHeight = 16,
+                        IsActive = true,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                }
+            }
+            : new FontIcon { Glyph = (readyUpdate != null || backgroundDownloading) ? "\uE896" : "\uE895", FontSize = 13.5 };
         var actionBtn = new Button
         {
             Style = (Style)Application.Current.Resources[accentAction ? "Action" : "Choice"],
-            Padding = new Thickness(14, 7, 14, 7),
-            HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            Padding = compact ? new Thickness(12, 6, 12, 6) : new Thickness(14, 7, 14, 7),
+            HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = actionEnabled,
             Content = new StackPanel
@@ -883,7 +963,7 @@ public sealed partial class MainWindow
                 Spacing = 7,
                 Children =
                 {
-                    new FontIcon { Glyph = readyUpdate != null ? "\uE896" : "\uE895", FontSize = 13.5 },
+                    actionLeading,
                     new TextBlock { Text = actionLabel, FontSize = 13 }
                 }
             }
@@ -895,21 +975,13 @@ public sealed partial class MainWindow
         headerText.Children.Add(new TextBlock { Text = statusTitle, FontWeight = FontWeights.SemiBold, FontSize = 14 });
         headerText.Children.Add(new TextBlock { Text = statusSubtitle, Style = (Style)Application.Current.Resources["Hint"] });
 
-        if (compact)
-        {
-            statusCardContent.Children.Add(headerText);
-            statusCardContent.Children.Add(actionBtn);
-        }
-        else
-        {
-            var topGrid = new Grid { ColumnSpacing = 16 };
-            topGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            topGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            Grid.SetColumn(actionBtn, 1);
-            topGrid.Children.Add(headerText);
-            topGrid.Children.Add(actionBtn);
-            statusCardContent.Children.Add(topGrid);
-        }
+        var topGrid = new Grid { ColumnSpacing = compact ? 12 : 16 };
+        topGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        topGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(actionBtn, 1);
+        topGrid.Children.Add(headerText);
+        topGrid.Children.Add(actionBtn);
+        statusCardContent.Children.Add(topGrid);
 
         if (backgroundDownloading && downloadingVersion != null)
         {
@@ -995,20 +1067,7 @@ public sealed partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center
         });
-        hero.Children.Add(new Border
-        {
-            Style = (Style)Application.Current.Resources["PillBadge"],
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 2),
-            Child = new TextBlock
-            {
-                Text = $"v{AppMetadata.Version}",
-                FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Style = (Style)Application.Current.Resources["SecondaryText"]
-            }
-        });
+        hero.Children.Add(BuildAboutVersionPill());
 
         hero.Children.Add(new TextBlock
         {
@@ -1019,53 +1078,16 @@ public sealed partial class MainWindow
             MaxWidth = compact ? 340 : 420
         });
 
-        string updateBtnLabel = backgroundDownloading
-            ? Loc.Get("Downloading")
-            : checkingUpdates
-                ? Loc.Get("Checking")
-                : readyUpdate != null
-                    ? Loc.Get("InstallUpdate")
-                    : Loc.Get("CheckForUpdates");
-        var aboutUpdateBtn = AboutLinkButton(
-            readyUpdate != null ? "\uE896" : "\uE895",
-            updateBtnLabel,
-            async () => await CheckUpdatesManuallyAsync(),
-            accent: readyUpdate != null);
-        aboutUpdateBtn.IsEnabled = !checkingUpdates;
-
-        var githubBtn = AboutLinkButton("\uE774", Loc.Get("AboutGitHub"), () => OpenShellTarget(AppMetadata.RepoUrl));
-        var issuesBtn = AboutLinkButton("\uE939", Loc.Get("AboutReportIssue"), () => OpenShellTarget(AppMetadata.IssuesUrl));
-
-        if (compact)
+        var heroActions = new StackPanel
         {
-            aboutUpdateBtn.HorizontalAlignment = HorizontalAlignment.Center;
-            aboutUpdateBtn.Margin = new Thickness(0, 8, 0, 0);
-            hero.Children.Add(aboutUpdateBtn);
-            var secondaryActions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 0)
-            };
-            secondaryActions.Children.Add(githubBtn);
-            secondaryActions.Children.Add(issuesBtn);
-            hero.Children.Add(secondaryActions);
-        }
-        else
-        {
-            var heroActions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-            heroActions.Children.Add(aboutUpdateBtn);
-            heroActions.Children.Add(githubBtn);
-            heroActions.Children.Add(issuesBtn);
-            hero.Children.Add(heroActions);
-        }
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        heroActions.Children.Add(AboutLinkButton("\uE774", Loc.Get("AboutGitHub"), () => OpenShellTarget(AppMetadata.RepoUrl)));
+        heroActions.Children.Add(AboutLinkButton("\uE939", Loc.Get("AboutReportIssue"), () => OpenShellTarget(AppMetadata.IssuesUrl)));
+        hero.Children.Add(heroActions);
         SettingsCards.Children.Add(hero);
 
         // 2. Settings & translations folder card (preserved as-is)
@@ -1206,12 +1228,11 @@ public sealed partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["SecondaryIcon"]
         };
-        var title = new TextBlock
+        var title = new MarqueeText
         {
             Text = label,
             FontSize = 13.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            VerticalAlignment = VerticalAlignment.Center
         };
         var external = new FontIcon
         {
@@ -1247,11 +1268,130 @@ public sealed partial class MainWindow
         return btn;
     }
 
-    private Button AboutLinkButton(string glyph, string label, Action onClick, bool accent = false)
+    private Button BuildAboutVersionPill()
+    {
+        var mono = new FontFamily("Cascadia Mono, Consolas, monospace");
+        var accentBrush = new SolidColorBrush(liveAccentColor);
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        content.Children.Add(new TextBlock
+        {
+            Text = $"v{AppMetadata.Version}",
+            FontFamily = mono,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Application.Current.Resources["SecondaryText"]
+        });
+
+        var pill = new Button
+        {
+            Style = (Style)Application.Current.Resources["VersionPillButton"],
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 2),
+            Content = content
+        };
+
+        if (backgroundDownloading && downloadingVersion != null)
+        {
+            double pct = downloadTotal > 0 ? Math.Clamp(100.0 * downloadBytes / downloadTotal, 0, 100) : 0;
+            var pctLabel = new TextBlock
+            {
+                Text = $"{Math.Round(pct):0}%",
+                FontFamily = mono,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            aboutVersionPillProgressLabel = pctLabel;
+            content.Children.Add(new FontIcon
+            {
+                Glyph = "\uE896",
+                FontSize = 10.5,
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            content.Children.Add(pctLabel);
+            pill.Background = new SolidColorBrush(WithAlpha(accentColor, isLightTheme ? (byte)0x16 : (byte)0x22));
+            pill.BorderBrush = new SolidColorBrush(WithAlpha(liveAccentColor, isLightTheme ? (byte)0x40 : (byte)0x4A));
+            string tip = $"{Loc.Get("DownloadingUpdate")} ({AppMetadata.Name} {downloadingVersion})";
+            ToolTipService.SetToolTip(pill, tip);
+            AutomationProperties.SetName(pill, tip);
+            pill.Click += (_, _) => NavigateSettings(SettingsRoute.Updates);
+        }
+        else if (readyUpdate is { } staged)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = "→",
+                FontSize = 11,
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = $"v{staged.Version}",
+                FontFamily = mono,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            content.Children.Add(new FontIcon
+            {
+                Glyph = "\uE896",
+                FontSize = 10.5,
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            pill.Background = new SolidColorBrush(WithAlpha(accentColor, isLightTheme ? (byte)0x16 : (byte)0x22));
+            pill.BorderBrush = new SolidColorBrush(WithAlpha(liveAccentColor, isLightTheme ? (byte)0x40 : (byte)0x4A));
+            string tip = $"{Loc.Get("UpdateReady", staged.Version)} — {Loc.Get("InstallUpdate")}";
+            ToolTipService.SetToolTip(pill, tip);
+            AutomationProperties.SetName(pill, tip);
+            pill.Click += async (_, _) => await InstallReadyUpdateAsync();
+        }
+        else if (checkingUpdates)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = "·",
+                FontSize = 11,
+                Opacity = 0.6,
+                VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)Application.Current.Resources["SecondaryText"]
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = Loc.Get("Checking"),
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Style = (Style)Application.Current.Resources["SecondaryText"]
+            });
+            pill.IsEnabled = false;
+            ToolTipService.SetToolTip(pill, Loc.Get("Checking"));
+            AutomationProperties.SetName(pill, Loc.Get("Checking"));
+        }
+        else
+        {
+            ToolTipService.SetToolTip(pill, Loc.Get("CheckForUpdates"));
+            AutomationProperties.SetName(pill, $"v{AppMetadata.Version} — {Loc.Get("CheckForUpdates")}");
+            pill.Click += async (_, _) => await CheckUpdatesManuallyAsync();
+        }
+
+        return pill;
+    }
+
+    private Button AboutLinkButton(string glyph, string label, Action onClick)
     {
         var btn = new Button
         {
-            Style = (Style)Application.Current.Resources[accent ? "Action" : "Choice"],
+            Style = (Style)Application.Current.Resources["Choice"],
             Padding = new Thickness(14, 6, 14, 6),
             Content = new StackPanel
             {
@@ -1261,7 +1401,7 @@ public sealed partial class MainWindow
                 Children =
                 {
                     new FontIcon { Glyph = glyph, FontSize = 13 },
-                    new TextBlock { Text = label, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis }
+                    new MarqueeText { Text = label, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center }
                 }
             }
         };

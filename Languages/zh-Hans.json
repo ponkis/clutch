@@ -333,6 +333,15 @@
     "ErrServiceStopped": "传输服务已停止，所有链接均已关闭。",
     "ErrServiceDisconnected": "传输服务连接已断开。",
     "ErrServiceTimeout": "传输服务响应超时，所有链接均已关闭。",
+    "ErrOperationTimeout": "操作超时，请重试。",
+
+    "PreviewTitle": "预览",
+    "PreviewPlay": "播放",
+    "PreviewExpand": "展开",
+    "PreviewPdfPages": "共 {0} 页",
+    "PreviewAudioHint": "音频文件 — 点击“播放”进行预览",
+    "PreviewEmptyFile": "（空文件）",
+    "PreviewOpenFullTextHint": "点击“展开”查看完整预览。",
 
     "Web.DirectTransfer": "直连传输",
     "Web.ShareUnavailable": "共享不可用",

@@ -35,7 +35,10 @@ use std::{
     convert::Infallible,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket},
-    sync::{Arc, RwLock as StdRwLock, atomic::Ordering},
+    sync::{
+        Arc, RwLock as StdRwLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -348,6 +351,21 @@ fn bind_multicast(ip: Ipv4Addr) -> io::Result<UdpSocket> {
     UdpSocket::from_std(std_sock)
 }
 
+struct ScanGuard(Arc<AtomicUsize>);
+
+impl ScanGuard {
+    fn new(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for ScanGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub struct LocalSendHandle {
     pub addr: SocketAddr,
     alias: Arc<StdRwLock<String>>,
@@ -359,14 +377,15 @@ pub struct LocalSendHandle {
     transfer_cancel: Mutex<Option<CancellationToken>>,
     download_sessions: RwLock<HashMap<String, DownloadSession>>,
     incoming_sessions: RwLock<HashMap<String, IncomingSession>>,
-    announce_tx: mpsc::Sender<()>,
+    active_scans: Arc<AtomicUsize>,
+    announce_tx: mpsc::Sender<ScanGuard>,
 }
 
 pub struct BoundLocalSend {
     pub handle: Arc<LocalSendHandle>,
     listener: TcpListener,
     acceptor: TlsAcceptor,
-    announce_rx: mpsc::Receiver<()>,
+    announce_rx: mpsc::Receiver<ScanGuard>,
 }
 
 impl BoundLocalSend {
@@ -393,6 +412,7 @@ impl BoundLocalSend {
             transfer_cancel: Mutex::new(None),
             download_sessions: RwLock::new(HashMap::new()),
             incoming_sessions: RwLock::new(HashMap::new()),
+            active_scans: Arc::new(AtomicUsize::new(0)),
             announce_tx,
         });
         Ok(Self {
@@ -425,7 +445,10 @@ impl LocalSendHandle {
     }
 
     pub fn reannounce(&self) {
-        let _ = self.announce_tx.try_send(());
+        if !self.ip.is_loopback() {
+            let guard = ScanGuard::new(self.active_scans.clone());
+            let _ = self.announce_tx.try_send(guard);
+        }
     }
 
     fn announce_dto(&self, announce: Option<bool>) -> DeviceDto {
@@ -458,7 +481,7 @@ impl LocalSendHandle {
 
     pub async fn snapshot(&self, refresh: bool) -> Value {
         if refresh {
-            let _ = self.announce_tx.try_send(());
+            self.reannounce();
         }
         let mut peers: Vec<Peer> = self.peers.read().await.values().cloned().collect();
         peers.sort_by_key(|a| a.alias.to_lowercase());
@@ -469,6 +492,7 @@ impl LocalSendHandle {
             "port": self.addr.port(),
             "devices": peers.into_iter().map(|p| p.to_json()).collect::<Vec<_>>(),
             "transfer": transfer,
+            "scanning": self.active_scans.load(Ordering::Relaxed) > 0,
         })
     }
 
@@ -566,6 +590,21 @@ impl LocalSendHandle {
 
         // Cancel any previous in-flight transfer cleanly before starting a new one.
         self.cancel_send().await;
+
+        let pin = pin.and_then(|raw| {
+            let cleaned: String = raw
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(32)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+            if cleaned.is_empty() {
+                None
+            } else {
+                Some(cleaned)
+            }
+        });
 
         let cancel = share.cancel.child_token();
         *self.transfer_cancel.lock().await = Some(cancel.clone());
@@ -1047,7 +1086,7 @@ async fn send_request(
 async fn run_discovery(
     handle: Arc<LocalSendHandle>,
     share: Arc<Share>,
-    mut announce_rx: mpsc::Receiver<()>,
+    mut announce_rx: mpsc::Receiver<ScanGuard>,
 ) {
     let Ok(socket) = bind_multicast(handle.ip) else {
         return;
@@ -1056,7 +1095,16 @@ async fn run_discovery(
     let target = SocketAddr::new(IpAddr::V4(MULTICAST_ADDR), DEFAULT_PORT);
 
     // Trigger an initial discovery burst right away.
-    spawn_announce_burst(socket.clone(), handle.clone(), target, share.cancel.clone());
+    if !handle.ip.is_loopback() {
+        let initial_guard = ScanGuard::new(handle.active_scans.clone());
+        spawn_announce_burst(
+            socket.clone(),
+            handle.clone(),
+            target,
+            share.cancel.clone(),
+            initial_guard,
+        );
+    }
 
     let mut buf = vec![0u8; 8192];
     let mut periodic = time::interval(Duration::from_secs(20));
@@ -1066,8 +1114,8 @@ async fn run_discovery(
         tokio::select! {
             biased;
             _ = share.cancel.cancelled() => break,
-            Some(()) = announce_rx.recv() => {
-                spawn_announce_burst(socket.clone(), handle.clone(), target, share.cancel.clone());
+            Some(guard) = announce_rx.recv() => {
+                spawn_announce_burst(socket.clone(), handle.clone(), target, share.cancel.clone(), guard);
             }
             _ = periodic.tick() => {
                 if !handle.ip.is_loopback()
@@ -1117,11 +1165,13 @@ fn spawn_announce_burst(
     handle: Arc<LocalSendHandle>,
     target: SocketAddr,
     cancel: CancellationToken,
+    guard: ScanGuard,
 ) {
     if handle.ip.is_loopback() {
         return;
     }
     tokio::spawn(async move {
+        let _scan_guard = guard;
         let Ok(bytes) = serde_json::to_vec(&handle.announce_dto(Some(true))) else {
             return;
         };

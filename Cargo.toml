@@ -1,6 +1,6 @@
 [package]
 name = "clutch-host"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "MIT"
 description = "Direct local file transfers for the Clutch desktop app"

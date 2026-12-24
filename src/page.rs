@@ -141,7 +141,7 @@ pub fn pin_gate(locale: &WebLocale, base: &str, next: &str, error: PinError) -> 
 {err_html}
 <form class="pin-form" method="post" action="{action}">
   <input type="hidden" name="next" value="{escaped_next}">
-  <input class="pin-input" type="text" name="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9\s\-]{{8,12}}" maxlength="12" placeholder="{placeholder}" aria-label="{label}" autofocus required>
+  <input class="pin-input" type="text" name="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9\s\-]{{8,12}}" minlength="8" maxlength="12" placeholder="{placeholder}" aria-label="{label}" autofocus required>
   <button class="button" type="submit">{submit}</button>
 </form>
 </section>
@@ -329,7 +329,7 @@ fn write_toolbar(body: &mut String, page: &Page<'_>) {
   <details class="mkdir-details">
     <summary class="button secondary"><svg aria-hidden="true"><use href="#new-folder"/></svg>{new_folder}</summary>
     <form class="inline-form" method="post" action="{mkdir_url}">
-      <input class="text-input" type="text" name="name" placeholder="{folder_name}" maxlength="180" required>
+      <input class="text-input" type="text" name="name" placeholder="{folder_name}" minlength="1" maxlength="180" pattern="[^&lt;&gt;:&quot;/\\|?*]+" required>
       <button class="button secondary" type="submit">{create}</button>
     </form>
   </details>

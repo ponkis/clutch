@@ -45,8 +45,9 @@ Confirm all commands exit with code 0 and produce:
   - Click **System** and confirm Windows' native accent color returns immediately.
   - Restart Clutch and confirm the selected accent persists.
 - **Animations**: Verify default is **On**.
-  - Toggle **Animations** **Off**: switch between Home, Settings subpages, Composer, Browser/LocalSend tabs, trigger a toast notification, drag a file over the DropZone, and copy a link — confirm transitions and hover/drop states snap cleanly without lag or stuck opacity.
-  - Toggle **Animations** back **On** and verify smooth transitions and spring physics return.
+  - Hover over a truncated file name, long folder path, share URL, LocalSend device name, or narrow breadcrumb for ~1.5 seconds and confirm it smoothly scrolls with soft edge fades, pauses cleanly at the origin, and eases back to rest when the cursor leaves.
+  - Toggle **Animations** **Off**: switch between Home, Settings subpages, Composer, Browser/LocalSend tabs, trigger a toast notification, drag a file over the DropZone, copy a link, and hover a truncated label — confirm transitions snap cleanly and truncated text reveals via a native tooltip instead of marquee scrolling.
+  - Toggle **Animations** back **On** and verify smooth transitions, spring physics, and hover marquee scrolling return.
   - Restart Clutch and verify persistence.
 
 ## Languages and custom translations
@@ -82,6 +83,11 @@ Confirm all commands exit with code 0 and produce:
 ## Core sharing, drag-and-drop, Ctrl+V, and File Explorer
 
 - Drag and drop a single file, a multi-file selection, and a folder onto the DropZone.
+- Select supported attachments (image, video, audio, PDF, text/code) and confirm:
+  - Compose shows a compact inline preview card + header thumbnail, and clicking **Expand** / **Play** opens the full preview dialog (including playable video/audio via `MediaPlayerElement`, multi-page PDF navigation, and full text snippet) without locking the file on disk.
+  - Active Links on Home show full-height icon/thumbnail badges matching the text height, and Active Share shows a thumbnail + preview button in the header card.
+  - LocalSend tab shows the Wi-Fi icon filling the vertical height of the status text, and **Refresh** / **Add IP** / **Settings → Network** refresh & randomize use the global top `ProgressBar` and inline `ProgressRing`s (no scanning toast) tied to real host loading completion.
+  - Input fields enforce live sanitization and constraints: **Add IP** restricts strictly to IPv4[:port] (max 21 chars), **Receiver PIN** strips control chars (max 32 chars), **Share by path** strips invalid path chars/quotes and validates rooted local paths, **Device name** strips control chars (max 64 chars), and web **PIN** / **New folder** enforce numeric/valid filename rules.
 - Press **Ctrl+V** on Home with: copied files in Explorer, a screenshot on the clipboard, and plain text on the clipboard — confirm each opens the composer cleanly and temporary clipboard files are cleaned up when stopped or cancelled.
 - Verify **Read** vs **Read & write** in a browser: inline preview (image, PDF, text), single download, ZIP download, multipart upload, create folder, and delete item.
 - In **Settings → General**, enable **File Explorer menu**, right-click a file and a multi-file selection in Explorer, and verify **Share with Clutch** opens Clutch pre-filled. Test **Turbo mode** on a file (copies link automatically) and on a drive (still asks for confirmation).
@@ -104,7 +110,7 @@ Confirm all commands exit with code 0 and produce:
 ## Updates and auto-updates
 
 - Open **Settings → Updates** and verify the current version card and three cascading toggles (**Check for updates automatically**, **Download updates in the background**, **Install updates on next launch**) default to **On**, and disabling a parent toggle disables its dependent child toggles.
-- Click **Check for updates** (also verify the button in **Settings → About**):
+- Click **Check for updates** (also verify clicking the version pill in **Settings → About**):
   - When up to date, confirm the **No updates found** dialog reports the running version cleanly.
   - When a newer GitHub Release exists, confirm the prompt warns about closing Clutch (and mentions active links if any are live), shows live download progress with a working **Cancel** button, and offers **Retry** on interrupted downloads.
 - Verify background updates trigger native Windows desktop notifications (update available, live download progress, update ready with **Install update** action, and deduplicated offline/error alerts) and that the bottom status bar and tray context menu surface a staged update when ready.

@@ -678,6 +678,165 @@ Test("UpdateService validates releases, DPAPI staging, SHA-256 verification, and
     }
 });
 
+Test("MarqueeScrollPolicy plans loop motion, edge fades, normalized brush bounds, and smooth returns", () =>
+{
+    Assert(!MarqueeScrollPolicy.IsTruncated(0, 200));
+    Assert(!MarqueeScrollPolicy.IsTruncated(200, 0));
+    Assert(!MarqueeScrollPolicy.IsTruncated(double.NaN, 200));
+    Assert(!MarqueeScrollPolicy.IsTruncated(200.4, 200));
+    Assert(MarqueeScrollPolicy.IsTruncated(201.0, 200));
+
+    var notTruncated = MarqueeScrollPolicy.CreatePlan(180, 200, 16);
+    Assert(!notTruncated.IsScrollable);
+    AssertEqual(0.0, MarqueeScrollPolicy.EvaluateLoopOffset(notTruncated, 2.0));
+
+    var plan = MarqueeScrollPolicy.CreatePlan(340, 220, 16);
+    Assert(plan.IsScrollable);
+    Assert(plan.LoopGap is >= MarqueeScrollPolicy.MinLoopGap and <= MarqueeScrollPolicy.MaxLoopGap);
+    Assert(plan.FadeFraction is > 0.0 and <= MarqueeScrollPolicy.MaxSingleEdgeFadeRatio);
+
+    AssertEqual(0.0, MarqueeScrollPolicy.EvaluateLoopOffset(plan, 0));
+    AssertEqual(plan.CycleDistance, MarqueeScrollPolicy.EvaluateLoopOffset(plan, plan.ScrollDurationSeconds));
+    double previous = -1.0;
+    for (int i = 0; i <= 20; i++)
+    {
+        double elapsed = plan.ScrollDurationSeconds * (i / 20.0);
+        double offset = MarqueeScrollPolicy.EvaluateLoopOffset(plan, elapsed);
+        Assert(offset >= previous, $"Offset moved backward at step {i}.");
+        previous = offset;
+    }
+
+    var atStart = MarqueeScrollPolicy.EvaluateEdgeFade(plan, 0);
+    AssertEqual(1.0, atStart.LeftEdgeAlpha);
+    AssertEqual(0.0, atStart.RightEdgeAlpha);
+
+    var midScroll = MarqueeScrollPolicy.EvaluateEdgeFade(plan, plan.FadeWidth + 10);
+    AssertEqual(0.0, midScroll.LeftEdgeAlpha);
+    AssertEqual(0.0, midScroll.RightEdgeAlpha);
+
+    var atEnd = MarqueeScrollPolicy.EvaluateEdgeFade(plan, plan.CycleDistance);
+    AssertEqual(1.0, atEnd.LeftEdgeAlpha);
+
+    var narrowPlan = MarqueeScrollPolicy.CreatePlan(120, 30, 12);
+    Assert(narrowPlan.FadeFraction <= MarqueeScrollPolicy.MaxSingleEdgeFadeRatio + 0.0001);
+
+    // Viewport-locked normalized gradient bounds for primary and secondary text copies
+    var primaryBounds = MarqueeScrollPolicy.ComputeBrushBounds(copyViewportX: -50, fullTextWidth: 340, viewportWidth: 200);
+    Assert(Math.Abs(primaryBounds.StartX - (50.0 / 340.0)) < 1e-9);
+    Assert(Math.Abs(primaryBounds.EndX - (250.0 / 340.0)) < 1e-9);
+    var secondaryBounds = MarqueeScrollPolicy.ComputeBrushBounds(copyViewportX: 175, fullTextWidth: 340, viewportWidth: 200);
+    Assert(Math.Abs(secondaryBounds.StartX - (-175.0 / 340.0)) < 1e-9);
+    Assert(Math.Abs(secondaryBounds.EndX - (25.0 / 340.0)) < 1e-9);
+
+    // Return plans: settled, rewind, and wrap-forward
+    var settledReturn = MarqueeScrollPolicy.CreateReturnPlan(plan, 0.2);
+    AssertEqual(0.0, settledReturn.DurationSeconds);
+
+    var rewindReturn = MarqueeScrollPolicy.CreateReturnPlan(plan, 80);
+    AssertEqual(0.0, rewindReturn.TargetOffset);
+    Assert(rewindReturn.DurationSeconds >= MarqueeScrollPolicy.MinReturnDurationSeconds);
+    Assert(MarqueeScrollPolicy.EvaluateReturnOffset(rewindReturn, rewindReturn.DurationSeconds * 0.5) < 40);
+    AssertEqual(0.0, MarqueeScrollPolicy.EvaluateReturnOffset(rewindReturn, rewindReturn.DurationSeconds));
+
+    var forwardReturn = MarqueeScrollPolicy.CreateReturnPlan(plan, 320);
+    AssertEqual(plan.CycleDistance, forwardReturn.TargetOffset);
+    Assert(MarqueeScrollPolicy.EvaluateReturnOffset(forwardReturn, forwardReturn.DurationSeconds * 0.5) > 350);
+    AssertEqual(plan.CycleDistance, MarqueeScrollPolicy.EvaluateReturnOffset(forwardReturn, forwardReturn.DurationSeconds));
+});
+
+Test("InputSanitizer restricts IPv4/port, Receiver PIN, local path, and device name inputs", () =>
+{
+    // IPv4 + optional port live filtering
+    AssertEqual("192.168.1.42", InputSanitizer.SanitizeIpv4EndpointInput("abc192.168.1.42xyz"));
+    AssertEqual("192.168.1.42:53317", InputSanitizer.SanitizeIpv4EndpointInput("192.168.1.42:53317999"));
+    AssertEqual("192.168.1.42", InputSanitizer.SanitizeIpv4EndpointInput("...192..168.1.42.99"));
+    AssertEqual("192.168", InputSanitizer.SanitizeIpv4EndpointInput("192:80.168"));
+
+    Assert(InputSanitizer.TryParseIpv4Endpoint("192.168.1.42", out var ip1, out int port1));
+    AssertEqual("192.168.1.42", ip1.ToString());
+    AssertEqual(InputSanitizer.DefaultLocalSendPort, port1);
+
+    Assert(InputSanitizer.TryParseIpv4Endpoint("10.0.0.5:8443", out var ip2, out int port2));
+    AssertEqual("10.0.0.5", ip2.ToString());
+    AssertEqual(8443, port2);
+
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("127.1", out _, out _), "Shorthand IPv4 must be rejected");
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.01.2", out _, out _), "Leading-zero octet must be rejected");
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.256", out _, out _));
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.1:0", out _, out _));
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.1:70000", out _, out _));
+    Assert(!InputSanitizer.TryParseIpv4Endpoint("192.168.1.1:", out _, out _));
+
+    // LocalSend Receiver PIN (supports numeric and alphanumeric, strips controls, caps at 32)
+    AssertEqual("12345678", InputSanitizer.NormalizeReceiverPin("  1234\r\n5678\t "));
+    AssertEqual("secret-pin", InputSanitizer.NormalizeReceiverPin("secret-pin"));
+    AssertEqual(new string('9', InputSanitizer.MaxReceiverPinLength),
+        InputSanitizer.SanitizeReceiverPinInput(new string('9', 60)));
+    AssertEqual(null, InputSanitizer.NormalizeReceiverPin("  \r\n\t "));
+
+    // Local path sanitization and validation
+    AssertEqual(@"C:\Photos\Trip 2026", InputSanitizer.NormalizeLocalPath("  \"C:\\Photos\\Trip 2026\" \r\n"));
+    AssertEqual(@"C:\Docs\report.pdf", InputSanitizer.SanitizeLocalPathInput("C:\\Docs\\<report>*.pdf?|\0"));
+    Assert(InputSanitizer.IsPlausibleLocalPath(@"C:\Photos"));
+    Assert(InputSanitizer.IsPlausibleLocalPath("\"D:\\Work\""));
+    Assert(!InputSanitizer.IsPlausibleLocalPath(@"\\server\share"));
+    Assert(!InputSanitizer.IsPlausibleLocalPath("relative\\path"));
+
+    // Device name live filter preserves internal spaces while stripping controls and capping runes
+    AssertEqual("Studio PC", InputSanitizer.SanitizeDeviceNameInput("Studio\r\n\0 PC"));
+    AssertEqual(new string('x', InputSanitizer.MaxDeviceNameLength),
+        InputSanitizer.SanitizeDeviceNameInput(new string('x', 100)));
+});
+
+Test("AttachmentPreviewPolicy classifies supported previews, safely reads text, and scales icon badges", () =>
+{
+    AssertEqual(AttachmentPreviewKind.Image, AttachmentPreviewPolicy.Classify(@"C:\a.webp", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Image, AttachmentPreviewPolicy.Classify(@"C:\a.heic", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Video, AttachmentPreviewPolicy.Classify(@"C:\a.mp4", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Audio, AttachmentPreviewPolicy.Classify(@"C:\a.flac", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Pdf, AttachmentPreviewPolicy.Classify(@"C:\a.pdf", false, false, false));
+    AssertEqual(AttachmentPreviewKind.Text, AttachmentPreviewPolicy.Classify(@"C:\notes.md", false, false, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\archive.zip", false, false, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\Folder", true, false, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\", true, true, false));
+    AssertEqual(AttachmentPreviewKind.None, AttachmentPreviewPolicy.Classify(@"C:\a.png", false, false, true));
+
+    AssertEqual(40.0, AttachmentPreviewPolicy.ComputeScaledIconSide(28, 40, 60));
+    AssertEqual(52.0, AttachmentPreviewPolicy.ComputeScaledIconSide(52.3, 40, 60));
+    AssertEqual(60.0, AttachmentPreviewPolicy.ComputeScaledIconSide(95, 40, 60));
+
+    string tempDir = Path.Combine(Path.GetTempPath(), $"clutch-preview-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        string textFile = Path.Combine(tempDir, "notes.txt");
+        File.WriteAllText(textFile, "\uFEFFLine 1\r\nLine 2\r\nLine 3\r\nLine 4\r\nLine 5\r\n");
+        var snippet = AttachmentPreviewPolicy.TryReadTextSnippet(textFile, maxBytes: 1024, compactMaxLines: 3);
+        Assert(snippet != null);
+        AssertEqual("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", snippet!.FullSnippet);
+        AssertEqual("Line 1\nLine 2\nLine 3", snippet.CompactSnippet);
+        Assert(!snippet.TruncatedByBytes);
+        Assert(snippet.TruncatedByLines);
+
+        // Byte truncation trims safely without corrupting UTF-8
+        string bigFile = Path.Combine(tempDir, "big.txt");
+        File.WriteAllText(bigFile, new string('é', 40)); // 80 UTF-8 bytes
+        var capped = AttachmentPreviewPolicy.TryReadTextSnippet(bigFile, maxBytes: 15, compactMaxLines: 10);
+        Assert(capped != null);
+        Assert(capped!.TruncatedByBytes);
+        AssertEqual(7, capped.FullSnippet.Length, "15 bytes fits 7 two-byte UTF-8 characters cleanly");
+
+        // Binary file with NUL bytes is rejected
+        string binFile = Path.Combine(tempDir, "fake.txt");
+        File.WriteAllBytes(binFile, [0x48, 0x69, 0x00, 0x21]);
+        AssertEqual(null, AttachmentPreviewPolicy.TryReadTextSnippet(binFile));
+    }
+    finally
+    {
+        if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+    }
+});
+
 Console.WriteLine($"\nResult: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
