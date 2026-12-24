@@ -179,6 +179,7 @@
     "TurboModeTitle": "Turbo mode",
     "TurboModeDesc": "Share from File Explorer and copy the link immediately using category defaults. Drives always ask first.",
     "TurboEnabled": "Turbo mode enabled",
+    "TurboEnabledWarning": "Turbo mode is on — File Explorer shares publish immediately using your category defaults without confirmation.",
     "TurboDisabled": "Turbo mode disabled",
     "LanguageTitle": "Language",
     "LanguageDesc": "Interface and shared browser page language. Add JSON files to the translations folder to customize or add languages.",

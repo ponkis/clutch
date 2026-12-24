@@ -187,7 +187,7 @@ public sealed partial class MainWindow : Window
     private Share? selected;
     private string[]? pendingTempFiles;
     private string? sessionDeviceName;
-    private Color accentColor, dropDashRestColor, dropDashHoverColor, dropDashActiveColor;
+    private Color accentColor, liveAccentColor, dropDashRestColor, dropDashHoverColor, dropDashActiveColor;
     private uint lastDpi;
     private int lockedWidthPx, lockedHeightPx;
     private bool exiting, asking, refreshing, busy, initialized, dropActive, dropHover, isLightTheme, heroElevated, applyingAppearance;
@@ -717,9 +717,37 @@ public sealed partial class MainWindow : Window
 
         UpdateDropSubtitle();
 
+        // Active links chrome + empty badge + persistent status bar surface
+        liveAccentColor = isLight ? dark1 : light2;
+        var liveAccentBrush = new SolidColorBrush(liveAccentColor);
+        LiveCountPill.Background = new SolidColorBrush(WithAlpha(accent, isLight ? (byte)0x16 : (byte)0x22));
+        LiveCountPill.BorderBrush = new SolidColorBrush(WithAlpha(liveAccentColor, isLight ? (byte)0x38 : (byte)0x42));
+        LiveCountDot.Fill = liveAccentBrush;
+        LiveCountText.Foreground = liveAccentBrush;
+
+        EmptyBadge.Background = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x0B, 0, 0, 0)
+            : Color.FromArgb(0x10, 255, 255, 255));
+        EmptyBadge.BorderBrush = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x18, 0, 0, 0)
+            : Color.FromArgb(0x1E, 255, 255, 255));
+        EmptyStandbyDot.Fill = new SolidColorBrush(isLight
+            ? Color.FromArgb(255, 249, 249, 251)
+            : Color.FromArgb(255, 42, 42, 46));
+        EmptyStandbyDot.Stroke = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x42, 0, 0, 0)
+            : Color.FromArgb(0x46, 255, 255, 255));
+
+        StatusBarSurface.Background = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x07, 0, 0, 0)
+            : Color.FromArgb(0x20, 0, 0, 0));
+
+        if (live.Length > 0 && Home.Visibility == Visibility.Visible)
+            RenderActiveLinksList();
+
         ResultIconBadge.Background = new SolidColorBrush(WithAlpha(accent, 0x26));
-        ResultItemIcon.Foreground = new SolidColorBrush(isLight ? dark1 : light2);
-        HeroStatusDot.Fill = new SolidColorBrush(isLight ? dark1 : light2);
+        ResultItemIcon.Foreground = liveAccentBrush;
+        HeroStatusDot.Fill = liveAccentBrush;
     }
 
     private void ApplyDropBorderStrokes()
@@ -856,9 +884,11 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(BtnPath, Loc.Get("EnterLocalPath"));
         AutomationProperties.SetName(BtnPath, Loc.Get("EnterLocalPath"));
 
+        LiveHeader.Text = Loc.Get("ActiveLinks");
         StopAllText.Text = Loc.Get("StopAll");
         EmptyTitle.Text = Loc.Get("NoActiveLinks");
         EmptyHint.Text = Loc.Get("NoActiveLinksHint");
+        UpdateStatusBar();
 
         ConnTitle.Text = Loc.Get("Connection");
         ConnHint.Text = Loc.Get("ConnectionHint");
@@ -916,7 +946,6 @@ public sealed partial class MainWindow : Window
         if (Home.Visibility == Visibility.Visible)
         {
             SetHero([(Loc.Get("HeroShareNearby"), null)], showBack: false, showSettingsBtn: true);
-            UpdateHomeSettingsSummary();
             RenderActiveLinksList();
         }
         else if (SettingsView.Visibility == Visibility.Visible)
@@ -1173,21 +1202,36 @@ public sealed partial class MainWindow : Window
 
     private Task ShowHome() => ShowHome(back: false);
 
-    private void UpdateHomeSettingsSummary()
+    private void UpdateStatusBar()
     {
-        TurboLabel.Text = settings.Turbo ? Loc.Get("TurboOn") : Loc.Get("TurboOff");
-        ExplorerLabel.Text = ExplorerMenu.ModernEnabled
-            ? Loc.Get("ExplorerModernActive")
-            : ExplorerMenu.LegacyEnabled
-                ? Loc.Get("ExplorerLegacyActive")
-                : Loc.Get("ExplorerSetupHint");
+        StatusTurboLabel.Text = Loc.Get("TurboModeTitle");
+        StatusTurboState.Text = settings.Turbo ? Loc.Get("On") : Loc.Get("Off");
+        StatusTurboBtn.Style = (Style)Application.Current.Resources[settings.Turbo ? "StatusBarCautionButton" : "StatusBarButton"];
+        ToolTipService.SetToolTip(StatusTurboBtn, Loc.Get("TurboModeDesc"));
+        AutomationProperties.SetName(StatusTurboBtn, $"{Loc.Get("TurboModeTitle")}: {(settings.Turbo ? Loc.Get("On") : Loc.Get("Off"))}");
     }
+
+    private void SetTurboEnabled(bool enabled, bool syncSettingsPage = true)
+    {
+        if (settings.Turbo == enabled) return;
+        SaveSettings(settings with { Turbo = enabled });
+        UpdateStatusBar();
+        if (syncSettingsPage && SettingsView.Visibility == Visibility.Visible && settingsRoute == SettingsRoute.General)
+            RenderSettingsPage(animate: false, back: false);
+        if (enabled)
+            Message(Loc.Get("TurboEnabledWarning"), InfoBarSeverity.Warning);
+        else
+            Message(Loc.Get("TurboDisabled"), InfoBarSeverity.Informational);
+    }
+
+    private void StatusTurbo_Click(object sender, RoutedEventArgs e) => SetTurboEnabled(!settings.Turbo);
 
     private void RenderActiveLinksList()
     {
-        LiveHeader.Text = live.Length == 0
-            ? Loc.Get("ActiveLinks")
-            : Loc.Get("ActiveLinksCount", live.Length);
+        LiveHeader.Text = Loc.Get("ActiveLinks");
+        LiveCountPill.Visibility = When(live.Length > 0);
+        if (live.Length > 0)
+            LiveCountText.Text = live.Length.ToString();
         Empty.Visibility = When(live.Length == 0);
         Links.Visibility = When(live.Length > 0);
         StopAll.Visibility = When(live.Length > 1);
@@ -1199,7 +1243,7 @@ public sealed partial class MainWindow : Window
     {
         SetHero([(Loc.Get("HeroShareNearby"), null)], showBack: false, showSettingsBtn: true);
         SetPage(Home, back);
-        UpdateHomeSettingsSummary();
+        UpdateStatusBar();
         await Refresh(force: true);
     }
 
@@ -1237,54 +1281,234 @@ public sealed partial class MainWindow : Window
 
     private Border LinkRow(Share share)
     {
-        var row = new Grid { ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var liveBrush = new SolidColorBrush(liveAccentColor);
+        var category = share.Bundle
+            ? ShareCategory.Folder
+            : ShareCategories.Classify(share.Path, share.Directory, share.Drive);
+        string glyph = share.Bundle ? "\uE8F1" : ShareCategories.Glyph(category);
+
+        // Left vertical live indicator + category icon squircle
+        var liveBar = new Border
+        {
+            Width = 3,
+            Height = 28,
+            CornerRadius = new CornerRadius(1.5),
+            Background = liveBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var iconBadge = new Border
+        {
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(WithAlpha(accentColor, isLightTheme ? (byte)0x16 : (byte)0x22)),
+            BorderBrush = new SolidColorBrush(WithAlpha(liveAccentColor, isLightTheme ? (byte)0x38 : (byte)0x42)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 16,
+                Foreground = liveBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        var leading = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { liveBar, iconBadge }
+        };
+
+        // Title + scannable micro-badges + compact expiry
         var name = new TextBlock
         {
             Text = share.Name,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        var info = new TextBlock { Text = Summary(share), Style = (Style)Application.Current.Resources["Hint"] };
+
+        var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        bool canWrite = share.Access == "readwrite";
+        badges.Children.Add(LinkChip(
+            canWrite ? "\uE70F" : "\uE890",
+            canWrite ? Loc.Get("SummaryReadWrite") : Loc.Get("SummaryRead"),
+            caution: canWrite,
+            accent: false));
+        if (share.Protect)
+            badges.Children.Add(LinkChip("\uE72E", Loc.Get("SummaryPin"), caution: false, accent: false));
+        if (share.LocalSend)
+            badges.Children.Add(LinkChip("\uE724", Loc.Get("SummaryLocalSend"), caution: false, accent: true));
+
+        var metaGrid = new Grid { ColumnSpacing = 7 };
+        metaGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        metaGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        var expiryText = new TextBlock
+        {
+            Text = LinkExpirySummary(share),
+            FontSize = 11.5,
+            Style = (Style)Application.Current.Resources["SecondaryText"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(expiryText, 1);
+        metaGrid.Children.Add(badges);
+        metaGrid.Children.Add(expiryText);
+
+        var textStack = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(name);
+        textStack.Children.Add(metaGrid);
+
+        var chevron = new FontIcon
+        {
+            Glyph = "\uE76C",
+            FontSize = 10,
+            Opacity = 0.45,
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)Application.Current.Resources["SecondaryIcon"]
+        };
+
+        var detailsGrid = new Grid { ColumnSpacing = 12 };
+        detailsGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        detailsGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        detailsGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(textStack, 1);
+        Grid.SetColumn(chevron, 2);
+        detailsGrid.Children.Add(leading);
+        detailsGrid.Children.Add(textStack);
+        detailsGrid.Children.Add(chevron);
+
         var details = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(5),
+            Padding = new Thickness(7, 7, 10, 7),
+            CornerRadius = new CornerRadius(7),
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Content = new StackPanel { Spacing = 2, Children = { name, info } }
+            Content = detailsGrid
         };
         ToolTipService.SetToolTip(details, Loc.Get("LinkTooltipDetails", share.Path));
         details.Click += async (_, _) => await Run(() => ShowLink(share, false));
-        var copy = new Button { Content = Loc.Get("CopyLink"), Style = (Style)Application.Current.Resources["Choice"], Padding = new Thickness(12, 6, 12, 6) };
-        copy.Click += (_, _) => Copy(share.Url, Loc.Get("LinkCopied"));
-        var stop = new Button { Content = Loc.Get("Stop"), Style = (Style)Application.Current.Resources["DangerButton"], Padding = new Thickness(12, 6, 12, 6) };
+
+        // Compact tactile Copy (with checkmark feedback) + Stop icon buttons
+        var copyIcon = new FontIcon { Glyph = "\uE8C8", FontSize = 14 };
+        var copy = new Button
+        {
+            Style = (Style)Application.Current.Resources["Choice"],
+            Width = 34,
+            Height = 34,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            Content = copyIcon
+        };
+        ToolTipService.SetToolTip(copy, Loc.Get("CopyLink"));
+        AutomationProperties.SetName(copy, Loc.Get("CopyLink"));
+        copy.Click += (_, _) => Copy(share.Url, Loc.Get("LinkCopied"), copyIcon);
+
+        var stop = new Button
+        {
+            Style = (Style)Application.Current.Resources["DangerButton"],
+            Width = 34,
+            Height = 34,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            Content = new Microsoft.UI.Xaml.Shapes.Rectangle
+            {
+                Width = 10,
+                Height = 10,
+                RadiusX = 2,
+                RadiusY = 2,
+                Fill = new SolidColorBrush(isLightTheme
+                    ? Color.FromArgb(255, 0xD1, 0x34, 0x38)
+                    : Color.FromArgb(255, 0xFF, 0x59, 0x59))
+            }
+        };
+        ToolTipService.SetToolTip(stop, Loc.Get("Stop"));
+        AutomationProperties.SetName(stop, Loc.Get("Stop"));
         stop.Click += async (_, _) => await Run(() => Stop(share.Id));
-        Grid.SetColumn(copy, 1);
-        Grid.SetColumn(stop, 2);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 2, 0),
+            Children = { copy, stop }
+        };
+
+        var row = new Grid { ColumnSpacing = 2 };
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(actions, 1);
         row.Children.Add(details);
-        row.Children.Add(copy);
-        row.Children.Add(stop);
+        row.Children.Add(actions);
+
         return new Border
         {
-            Style = (Style)Application.Current.Resources["SettingsCardBorder"],
-            MinHeight = 56,
-            Padding = new Thickness(10, 8, 10, 8),
+            Style = (Style)Application.Current.Resources["Card"],
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(5, 5, 7, 5),
             Child = row
         };
     }
 
-    private static string Summary(Share share)
+    private Border LinkChip(string glyph, string label, bool caution, bool accent)
     {
-        var access = share.Access == "readwrite" ? Loc.Get("SummaryReadWrite") : Loc.Get("SummaryRead");
-        var ls = share.LocalSend ? $"  ·  {Loc.Get("SummaryLocalSend")}" : "";
-        var pin = share.Protect ? $"  ·  {Loc.Get("SummaryPin")}" : "";
-        var transfers = share.Downloads == 0 ? "" : $"  ·  {Loc.Get("SummaryStarted", share.Downloads)}";
-        var until = Loc.Get("SummaryUntil", $"{share.End:MMM d}, {share.End:t}");
-        return $"{access}{ls}{pin}  ·  {until}{transfers}";
+        Color bg, border, fg;
+        if (caution)
+        {
+            bg = isLightTheme ? Color.FromArgb(0x18, 0xC4, 0x82, 0x00) : Color.FromArgb(0x20, 0xEA, 0xA3, 0x00);
+            border = isLightTheme ? Color.FromArgb(0x42, 0xC4, 0x82, 0x00) : Color.FromArgb(0x46, 0xF5, 0xB9, 0x35);
+            fg = isLightTheme ? Color.FromArgb(255, 0x9D, 0x5D, 0x00) : Color.FromArgb(255, 0xFF, 0xC8, 0x3D);
+        }
+        else if (accent)
+        {
+            bg = WithAlpha(accentColor, isLightTheme ? (byte)0x16 : (byte)0x22);
+            border = WithAlpha(liveAccentColor, isLightTheme ? (byte)0x38 : (byte)0x42);
+            fg = liveAccentColor;
+        }
+        else
+        {
+            bg = isLightTheme ? Color.FromArgb(0x0A, 0, 0, 0) : Color.FromArgb(0x10, 255, 255, 255);
+            border = isLightTheme ? Color.FromArgb(0x16, 0, 0, 0) : Color.FromArgb(0x1A, 255, 255, 255);
+            fg = isLightTheme ? Color.FromArgb(0xA6, 0, 0, 0) : Color.FromArgb(0xB8, 255, 255, 255);
+        }
+
+        var fgBrush = new SolidColorBrush(fg);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 9.5, Foreground = fgBrush, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 11,
+            FontWeight = caution || accent ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = fgBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
+            Background = new SolidColorBrush(bg),
+            BorderBrush = new SolidColorBrush(border),
+            BorderThickness = new Thickness(1),
+            Child = content
+        };
+    }
+
+    private static string LinkExpirySummary(Share share)
+    {
+        string when = share.End.Date == DateTimeOffset.Now.Date
+            ? $"{share.End:t}"
+            : $"{share.End:MMM d}, {share.End:t}";
+        string until = Loc.Get("SummaryUntil", when);
+        return share.Downloads == 0
+            ? until
+            : $"{until}  ·  {Loc.Get("SummaryStarted", share.Downloads)}";
     }
 
     private async Task Stop(string? id)

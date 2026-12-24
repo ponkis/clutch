@@ -10,6 +10,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Minimal icon-only titlebar with Windows 11 back button slot -->
@@ -242,37 +243,48 @@
                         </StackPanel>
                     </Border>
 
-                    <Grid>
-                        <TextBlock x:Name="LiveHeader" Text="Active links" Style="{StaticResource Section}"/>
-                        <Button x:Name="StopAll" Click="StopAll_Click" Visibility="Collapsed" HorizontalAlignment="Right" Style="{StaticResource DangerButton}" Padding="12,5">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource DangerIconBrush}"/>
-                                <TextBlock x:Name="StopAllText" Text="Stop all"/>
+                    <!-- ACTIVE LINKS SECTION -->
+                    <StackPanel Spacing="10">
+                        <Grid MinHeight="26">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock x:Name="LiveHeader" Text="Active links" Style="{StaticResource Section}"/>
+                                <Border x:Name="LiveCountPill" Visibility="Collapsed" CornerRadius="10" Padding="8,2"
+                                    BorderThickness="1" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <Ellipse x:Name="LiveCountDot" Width="6" Height="6" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LiveCountText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Button>
-                    </Grid>
-                    <Border x:Name="Empty" Style="{StaticResource Card}" Padding="16">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <FontIcon Glyph="&#xE71B;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock x:Name="EmptyTitle" Text="No active links" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="EmptyHint" Text="Your links will appear here until they expire or you stop them." Style="{StaticResource Hint}"/>
-                            </StackPanel>
+                            <Button x:Name="StopAll" Click="StopAll_Click" Visibility="Collapsed" HorizontalAlignment="Right"
+                                Style="{StaticResource DangerButton}" Padding="11,4" CornerRadius="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Rectangle Width="7" Height="7" RadiusX="1.5" RadiusY="1.5" Fill="{ThemeResource DangerIconBrush}"/>
+                                    <TextBlock x:Name="StopAllText" Text="Stop all" FontSize="12.5" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
-                    </Border>
-                    <StackPanel x:Name="Links" Spacing="6" Visibility="Collapsed"/>
-                    <Button Style="{StaticResource SettingsNavButton}" MinHeight="58" Padding="16,12" Click="Settings_Click">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <FontIcon Glyph="&#xE945;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock x:Name="TurboLabel" FontWeight="SemiBold" FontSize="13.5"/>
-                                <TextBlock x:Name="ExplorerLabel" Style="{StaticResource Hint}"/>
+
+                        <Border x:Name="Empty" Style="{StaticResource Card}" CornerRadius="12" Padding="24,26">
+                            <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                <Grid Width="48" Height="48" HorizontalAlignment="Center" Margin="0,0,0,4">
+                                    <Border x:Name="EmptyBadge" Width="42" Height="42" CornerRadius="11" BorderThickness="1"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE71B;" FontSize="17" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <Ellipse x:Name="EmptyStandbyDot" Width="9" Height="9" StrokeThickness="1.75"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"/>
+                                </Grid>
+                                <TextBlock x:Name="EmptyTitle" Text="No active links" FontSize="14.5" FontWeight="SemiBold"
+                                    HorizontalAlignment="Center" TextAlignment="Center"/>
+                                <TextBlock x:Name="EmptyHint" Text="Your links will appear here until they expire or you stop them."
+                                    Style="{StaticResource Hint}" MaxWidth="360" HorizontalAlignment="Center" TextAlignment="Center"/>
                             </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        </Grid>
-                    </Button>
+                        </Border>
+
+                        <StackPanel x:Name="Links" Spacing="8" Visibility="Collapsed"/>
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- SETTINGS PAGE (Hero is in HeroBar above) -->
@@ -538,6 +550,32 @@
                         </StackPanel>
                     </Button>
                 </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Persistent bottom status bar -->
+        <Grid x:Name="StatusBar" Grid.Row="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="1"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Rectangle Style="{StaticResource DividerLine}"/>
+            <Grid x:Name="StatusBarSurface" Grid.Row="1" Padding="24,6,24,6" MinHeight="34">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="StatusBarLeft" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="StatusTurboBtn" Click="StatusTurbo_Click" Style="{StaticResource StatusBarButton}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="StatusTurboIcon" Glyph="&#xE945;" FontSize="11.5" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StatusTurboLabel" Text="Turbo mode" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="·" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StatusTurboState" Text="Off" FontSize="11.5" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel x:Name="StatusBarRight" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
             </Grid>
         </Grid>
     </Grid>

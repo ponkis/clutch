@@ -179,6 +179,7 @@
     "TurboModeTitle": "极速模式",
     "TurboModeDesc": "从文件资源管理器发起共享时直接使用类别默认值创建并复制链接。共享整个驱动器始终需要确认。",
     "TurboEnabled": "已开启极速模式",
+    "TurboEnabledWarning": "极速模式已开启 — 从文件资源管理器共享的项目将按分类默认设置立即发布，不再确认。",
     "TurboDisabled": "已关闭极速模式",
     "LanguageTitle": "语言",
     "LanguageDesc": "控制应用界面和共享网页的语言。将自定义 JSON 文件放入翻译文件夹即可编辑或新增语言。",

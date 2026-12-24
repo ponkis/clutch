@@ -268,11 +268,7 @@ public sealed partial class MainWindow
             Loc.Get("TurboModeTitle"),
             Loc.Get("TurboModeDesc"),
             settings.Turbo,
-            on =>
-            {
-                SaveSettings(settings with { Turbo = on });
-                Message(on ? Loc.Get("TurboEnabled") : Loc.Get("TurboDisabled"));
-            }));
+            on => SetTurboEnabled(on, syncSettingsPage: false)));
 
         // Language picker + Open translations folder button
         var languages = Loc.Languages;

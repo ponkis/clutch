@@ -179,6 +179,7 @@
     "TurboModeTitle": "Modo turbo",
     "TurboModeDesc": "Comparte desde el Explorador y copia el enlace al instante con los valores de categoría. Las unidades siempre preguntan.",
     "TurboEnabled": "Modo turbo activado",
+    "TurboEnabledWarning": "El modo turbo está activado — lo que compartas desde el Explorador se publica al instante con tus valores predeterminados sin confirmación.",
     "TurboDisabled": "Modo turbo desactivado",
     "LanguageTitle": "Idioma",
     "LanguageDesc": "Idioma de la aplicación y de la página web compartida. Añade archivos JSON en la carpeta de traducciones para personalizar o agregar idiomas.",
