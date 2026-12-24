@@ -726,16 +726,58 @@ public sealed partial class MainWindow : Window
     {
         if (dropActive)
         {
-            DropZone.BorderBrush = new SolidColorBrush(WithAlpha(dropDashActiveColor, 0xCC));
             DropWellDash.Stroke = new SolidColorBrush(dropDashActiveColor);
             DropWellDash.StrokeThickness = 1.75;
+            DropDivider.Fill = new SolidColorBrush(WithAlpha(dropDashActiveColor, 0xCC));
         }
         else
         {
-            DropZone.ClearValue(Border.BorderBrushProperty);
             DropWellDash.Stroke = new SolidColorBrush(dropHover ? dropDashHoverColor : dropDashRestColor);
             DropWellDash.StrokeThickness = 1.25;
+            DropDivider.ClearValue(Microsoft.UI.Xaml.Shapes.Shape.FillProperty);
         }
+        UpdateDropDashGeometry();
+    }
+
+    private void DropWell_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateDropDashGeometry();
+
+    private void UpdateDropDashGeometry()
+    {
+        double w = DropWell.ActualWidth;
+        double h = DropWell.ActualHeight;
+        if (w < 24 || h < 24) return;
+
+        double inset = DropWellDash.StrokeThickness / 2.0;
+        double r = Math.Max(0, 12.0 - inset);
+        double bottom = h - inset;
+
+        var figure = new PathFigure
+        {
+            StartPoint = new Point(inset, bottom),
+            IsClosed = false,
+            IsFilled = false
+        };
+        figure.Segments.Add(new LineSegment { Point = new Point(inset, inset + r) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(inset + r, inset),
+            Size = new Size(r, r),
+            SweepDirection = SweepDirection.Clockwise,
+            IsLargeArc = false
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(w - inset - r, inset) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(w - inset, inset + r),
+            Size = new Size(r, r),
+            SweepDirection = SweepDirection.Clockwise,
+            IsLargeArc = false
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(w - inset, bottom) });
+
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        DropWellDash.Data = geometry;
     }
 
     private void UpdateDropSubtitle()
@@ -1327,7 +1369,9 @@ public sealed partial class MainWindow : Window
     private async void StopAll_Click(object sender, RoutedEventArgs e) => await Run(() => Stop(null));
     private async void Settings_Click(object sender, RoutedEventArgs e) => await Run(OpenSettingsRoot);
 
-    private async void File_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    private async void File_Click(object sender, RoutedEventArgs e) => await PickFilesAsync();
+
+    private Task PickFilesAsync() => Run(async () =>
     {
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
@@ -1450,6 +1494,13 @@ public sealed partial class MainWindow : Window
     // --- Calm, Subtle GPU Composition DropZone Animation ---
     private void DropWell_PointerEntered(object sender, PointerRoutedEventArgs e) => SetDropHoverState(true);
     private void DropWell_PointerExited(object sender, PointerRoutedEventArgs e) => SetDropHoverState(false);
+
+    private async void DropWell_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        SetDropHoverState(false);
+        await PickFilesAsync();
+    }
 
     private void DropZone_DragEnter(object sender, DragEventArgs e)
     {

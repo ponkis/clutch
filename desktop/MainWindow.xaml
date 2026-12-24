@@ -108,15 +108,16 @@
 
                 <!-- HOME PAGE -->
                 <StackPanel x:Name="Home" Spacing="16">
-                    <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="0" AllowDrop="True"
+                    <Border x:Name="DropZone" Style="{StaticResource Card}" CornerRadius="12" Padding="0" BorderThickness="0" AllowDrop="True"
                         DragEnter="DropZone_DragEnter" DragOver="DropZone_DragOver" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
                         <StackPanel Spacing="0">
-                            <!-- Tactile recessed drop canvas -->
-                            <Grid x:Name="DropWell" Margin="10,10,10,10" CornerRadius="8"
+                            <!-- Full-bleed recessed drop canvas (double-click opens file picker) -->
+                            <Grid x:Name="DropWell" Margin="0" CornerRadius="12,12,0,0" IsDoubleTapEnabled="True"
+                                DoubleTapped="DropWell_DoubleTapped" SizeChanged="DropWell_SizeChanged"
                                 PointerEntered="DropWell_PointerEntered" PointerExited="DropWell_PointerExited"
                                 PointerCanceled="DropWell_PointerExited" PointerCaptureLost="DropWell_PointerExited">
                                 <!-- Soft top-down ambient accent glow -->
-                                <Border x:Name="DropWellGlow" CornerRadius="8" IsHitTestVisible="False">
+                                <Border x:Name="DropWellGlow" CornerRadius="12,12,0,0" IsHitTestVisible="False">
                                     <Border.Background>
                                         <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
                                             <GradientStop x:Name="DropZoneGrad0" Offset="0" Color="#1A2559ED"/>
@@ -126,12 +127,12 @@
                                     </Border.Background>
                                 </Border>
                                 <!-- Animated hover / drag-active accent tint overlay -->
-                                <Border x:Name="DropWellActiveOverlay" CornerRadius="8" IsHitTestVisible="False"/>
-                                <!-- Crisp dashed drop-target border -->
-                                <Rectangle x:Name="DropWellDash" RadiusX="8" RadiusY="8" StrokeThickness="1.25"
+                                <Border x:Name="DropWellActiveOverlay" CornerRadius="12,12,0,0" IsHitTestVisible="False"/>
+                                <!-- Full-bleed top-rounded dashed drop-target border -->
+                                <Path x:Name="DropWellDash" StrokeThickness="1.25"
                                     StrokeDashArray="4.5,4.5" StrokeDashCap="Round" IsHitTestVisible="False"/>
 
-                                <StackPanel Padding="20,20,20,18" Spacing="4" HorizontalAlignment="Center">
+                                <StackPanel Padding="24,26,24,24" Spacing="4" HorizontalAlignment="Center">
                                     <!-- Precision layered Fluent drop emblem -->
                                     <Grid x:Name="DropHeroVisual" Width="116" Height="62" Margin="0,0,0,6">
                                         <!-- Left tucked document card -->
@@ -197,10 +198,11 @@
                             </Grid>
 
                             <!-- Hairline separator -->
-                            <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                            <Rectangle x:Name="DropDivider" Style="{StaticResource DividerLine}"/>
 
                             <!-- Full-width integrated quick-pick command dock -->
-                            <Border x:Name="DropButtons" CornerRadius="0,0,11,11" Padding="10,9">
+                            <Border x:Name="DropButtons" CornerRadius="0,0,12,12" Padding="10,9"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,1,1">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
